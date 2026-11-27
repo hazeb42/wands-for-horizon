@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "  X",
+    " | ",
+    "|  "
+  ],
+  "key": {
+    "X": "minecraft:diamond",
+    "|": "minecraft:stick"
+  },
+  "result": {
+    "id": "builderswand:diamond_wand",
+    "count": 1
+  }
+}

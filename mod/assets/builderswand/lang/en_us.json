@@ -1,0 +1,11 @@
+{
+  "item.builderswand.stone_wand": "Stone Builder's Wand",
+  "item.builderswand.iron_wand": "Iron Builder's Wand",
+  "item.builderswand.diamond_wand": "Diamond Builder's Wand",
+  "item.builderswand.netherite_wand": "Netherite Builder's Wand",
+  "item.builderswand.unbreakable_wand": "Unbreakable Builder's Wand",
+  "key.builderswand.mode": "Next mode",
+  "key.builderswand.undo": "Undo",
+  "key.builderswand.wheel": "Mode with wheel (hold)",
+  "key.categories.builderswand": "Builder's Wand"
+}

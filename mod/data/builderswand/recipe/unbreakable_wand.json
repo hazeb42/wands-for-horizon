@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "  X",
+    " | ",
+    "|  "
+  ],
+  "key": {
+    "X": "minecraft:nether_star",
+    "|": "minecraft:stick"
+  },
+  "result": {
+    "id": "builderswand:unbreakable_wand",
+    "count": 1
+  }
+}

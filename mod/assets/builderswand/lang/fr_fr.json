@@ -1,0 +1,11 @@
+{
+  "item.builderswand.stone_wand": "Baguette de bâtisseur en pierre",
+  "item.builderswand.iron_wand": "Baguette de bâtisseur en fer",
+  "item.builderswand.diamond_wand": "Baguette de bâtisseur en diamant",
+  "item.builderswand.netherite_wand": "Baguette de bâtisseur en netherite",
+  "item.builderswand.unbreakable_wand": "Baguette de bâtisseur incassable",
+  "key.builderswand.mode": "Mode suivant",
+  "key.builderswand.undo": "Annuler",
+  "key.builderswand.wheel": "Mode à la molette (maintenir)",
+  "key.categories.builderswand": "Builder's Wand"
+}

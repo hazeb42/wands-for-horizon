@@ -109,6 +109,111 @@ def mod_loaded():
     no_panic()
 
 
+WANDS = {  # baguette : durabilité (None : incassable)
+    "stone": 131,
+    "iron": 250,
+    "diamond": 1561,
+    "netherite": 2031,
+    "unbreakable": None,
+}
+
+
+def say(command: str) -> str:
+    """Ce que le jeu répond à une commande : son retour est « ok » même quand elle échoue, c'est le texte qui le dit."""
+    reply = " | ".join(ctl_json("command", command)["chat"])
+    ctl("wait", 2)  # le client n'a l'inventaire qu'un tick ou deux après
+    return reply
+
+
+def stacks() -> list[dict]:
+    """Les piles de l'inventaire, barre d'objets d'abord, sans les cases vides."""
+    inventory = ctl_json("inventory")
+    return [stack for stack in inventory["hotbar"] + inventory["main"] if stack["item"]]
+
+
+def open_block(block: str) -> list[dict]:
+    """Pose `block` devant le joueur, l'ouvre et rend les cases de son écran (inventaire du joueur compris)."""
+    ctl("setblock", 20, 201, 12, block)
+    ctl("wait", 3)  # le client doit avoir reçu le bloc avant d'interagir
+    ctl("interact", 20, 201, 12, "up")
+    ctl("wait", 3)
+    return ctl_json("screen")["slots"]
+
+
+@scenario
+def wands_exist():
+    """Les cinq baguettes existent : une pile de 1, la durabilité du tableau, l'enchantement de l'usure, aucune
+    combustion au four, les recettes ; la baguette en pierre se fabrique à l'établi."""
+    reset_arena("survival")
+    ctl("command", "gamerule send_command_feedback true")
+    for tier, durability in WANDS.items():
+        item = f"builderswand:{tier}_wand"
+        ctl("command", "clear")
+        reply = say(f"give @s {item} 2")
+        check("Gave 2" in reply, f"/give {item} : {reply}")
+        # Deux piles de 1 : `max_stack_size` vaut 1.
+        found = stacks()
+        check(
+            [(s["item"], s["count"]) for s in found] == [(item, 1)] * 2,
+            f"{tier} : attendu deux piles de 1, vu {found}",
+        )
+        if durability is None:
+            check("max_damage" not in found[0], f"{tier} : l'incassable a une durabilité : {found[0]}")
+        else:
+            check(found[0].get("max_damage") == durability, f"{tier} : max_damage {found[0].get('max_damage')} != {durability}")
+            check(found[0].get("durability_left") == durability, f"{tier} : durability_left {found[0]}")
+        # L'usure s'enchante (Solidité, Raccommodage) sauf pour l'incassable.
+        hold(item)
+        for enchantment in ("minecraft:unbreaking 3", "minecraft:mending 1"):
+            reply = say(f"enchant @s {enchantment}")
+            if durability is None:
+                check("cannot support" in reply, f"{tier} : {enchantment} aurait dû échouer : {reply}")
+            else:
+                check("Applied enchantment" in reply, f"{tier} : {enchantment} a échoué : {reply}")
+    # Une baguette n'est pas un combustible : le Maj-clic sur un four la laisse dans l'inventaire.
+    ctl("command", "clear")
+    say("give @s builderswand:netherite_wand 1")
+    open_block("furnace")
+    ctl("click-slot", 0, "shift")
+    fuel = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 301)
+    ctl("close")
+    check(fuel["item"] is None, f"la baguette en netherite est un combustible : {fuel}")
+    check([s["item"] for s in stacks()] == ["builderswand:netherite_wand"], f"la baguette a quitté l'inventaire : {stacks()}")
+    # Les quatre autres recettes existent.
+    for tier in ("iron", "diamond", "netherite", "unbreakable"):
+        ctl("command", f"recipe take @s builderswand:{tier}_wand")
+        reply = say(f"recipe give @s builderswand:{tier}_wand")
+        check("Unlocked 1 recipe" in reply, f"recette {tier} : {reply}")
+    # La baguette en pierre se fabrique à l'établi : la pierre taillée en haut à droite, les bâtons en diagonale.
+    ctl("command", "clear")
+    ctl("command", "recipe take @s builderswand:stone_wand")
+    say("give @s minecraft:cobblestone 1")
+    say("give @s minecraft:stick 2")
+    try:
+        slots = open_block("crafting_table")
+        cobblestone = next(s["slot"] for s in slots if s["item"] == "minecraft:cobblestone")
+        sticks = next(s["slot"] for s in slots if s["item"] == "minecraft:stick")
+        ctl("click-slot", cobblestone)
+        ctl("click-slot", 102)
+        ctl("click-slot", sticks)
+        ctl("click-slot", 104, "right")
+        ctl("click-slot", 106, "right")
+        result = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 200)
+        check(
+            result["item"] == "builderswand:stone_wand",
+            f"le résultat de l'établi est {result['item']} (la recette vanilla stone_spear a le même motif et les "
+            f"mêmes ingrédients : la première qui convient gagne)",
+        )
+        ctl("click-slot", 200, "shift")
+    finally:
+        ctl("close")
+    check(
+        [s["item"] for s in stacks()] == ["builderswand:stone_wand"],
+        f"la baguette fabriquée n'est pas dans l'inventaire : {stacks()}",
+    )
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0

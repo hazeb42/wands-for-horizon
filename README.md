@@ -5,8 +5,13 @@ droit prolonge la surface visée d'une couche de blocs, un clic gauche la retire
 netherite, incassable), sept modes de verrouillage, un aperçu des blocs posés et cassés, une annulation. Réécrit à
 partir du comportement, sans code de l'original.
 
-**État :** le projet est monté (manifeste, outils, jeu de test) ; le mod se charge dans le jeu et ne fait encore rien. Les
-baguettes viennent avec les tâches suivantes du plan (`docs/superpowers/plans/2026-11-27-builderswand.md`).
+**État :** le projet est monté (manifeste, outils, jeu de test) et les cinq baguettes existent comme objets (durabilité,
+enchantement, recettes, textures, noms) ; elles ne font encore rien au clic. Le reste vient avec les tâches suivantes du
+plan (`docs/superpowers/plans/2026-11-27-builderswand.md`).
+
+**Problème connu (à trancher) :** les recettes de pierre, de fer et de diamant ont exactement le motif et les ingrédients
+des lances vanilla (`stone_spear`, `iron_spear`, `diamond_spear`, motif `["  X", " # ", "#  "]`). À l'établi, c'est la
+lance qui sort : seules les baguettes en netherite et incassable se fabriquent. `wands_exist` échoue sur ce point.
 
 ## Fonctionnement
 
@@ -17,6 +22,9 @@ d'Horizon seulement, sans mixin.
 |---|---|
 | `mod/src/engine.rs` | Le moteur : couches, modes, paiement, annulation. Rien du jeu : il se teste seul (`tests/engine`). |
 | `mod/src/lib.rs` | `BuilderWand`, qui implémente `mod_api::Hooks`, et la macro `diag!` (sortie d'erreur du jeu). |
+| `mod/data/builderswand/` | Les cinq objets (`horizon/item/`, un bâton qui change de composants) et leurs recettes. |
+| `mod/data/minecraft/tags/item/enchantable/durability.json` | Les quatre baguettes usables prennent Solidité et Raccommodage. |
+| `mod/assets/builderswand/` | Textures, modèles, définitions d'objets et langues (`fr_fr`, `en_us`, touches comprises). |
 
 Le même code se construit en mod natif ou en WebAssembly. Pour le wasm, il n'utilise pas `std::time` : les délais se
 comptent en ticks.
@@ -51,4 +59,5 @@ Les deux scripts le recopient dans leur dossier de travail (`target/check/`, `ta
   avec `E2E_HOME` sur un dossier temporaire (par exemple `E2E_HOME=$PWD/target/e2e`). Le jeu de test est une copie de
   `nightly-2026-11-22-f1bb66f` dans `E2E_HOME`, avec `dist/builderswand.hmod` : la fenêtre reste cachée, et ni le launcher
   ni les données du joueur ne sont touchés. `E2E_ULTIMINE=<ultimine.hmod>` charge aussi Ultimine. Chaque scénario réussi
-  écrit `nom ok` ; `mod_loaded` vérifie que le jeu a chargé `builderswand`, sans panique.
+  écrit `nom ok` ; `mod_loaded` vérifie que le jeu a chargé `builderswand`, sans panique. `wands_exist` vérifie les cinq
+  objets (pile de 1, durabilité, enchantement, pas de combustion au four, recettes, fabrication de la baguette en pierre).

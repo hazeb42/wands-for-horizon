@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "builderswand:stone_wand",
+    "builderswand:iron_wand",
+    "builderswand:diamond_wand",
+    "builderswand:netherite_wand"
+  ]
+}
