@@ -1,11 +1,13 @@
-// La moitié serveur de Builder's Wand : le mode et l'historique de chaque joueur, la pose au clic droit (§7) et la
-// casse au clic gauche (§8). Le calcul des coups (`plan`, `plan_break`) ne fait que lire : le client s'en sert aussi,
-// pour savoir si la baguette agit.
+// La moitié serveur de Builder's Wand : le mode et l'historique de chaque joueur, la pose au clic droit (§7), la
+// casse au clic gauche (§8) et l'annulation (§9). Le calcul des coups (`plan`, `plan_break`) ne fait que lire : le
+// client s'en sert aussi, pour savoir si la baguette agit.
 
-use crate::engine::{self, Action, BlockInfo, Broken, Face, History, Mode, Placed, Pos, Tier};
+use crate::engine::{self, Action, BlockInfo, Broken, Face, History, Mode, Placed, Pos, Tier, UndoPlan};
+use crate::net::{ModeMsg, UndoMsg};
 use crate::view::{self, OFFHAND_SLOT, ORIENTATION, Sources, WorldView};
-use mod_api::{BlockHit, BlockKey, BlockState, EquipmentSlot, Hand, Host, HostBlockStates, InteractionResult};
-use mod_api::{Identifier, ItemKey, ItemStack, LevelRef, PlayerRef, ServerHost, SoundSource, Tag, Text};
+use mod_api::{BlockHit, BlockKey, BlockState, BlockUpdateFlags, EquipmentSlot, Hand, Host, HostBlockStates};
+use mod_api::{IPayloadContext, Identifier, InteractionResult, ItemKey, ItemStack, LevelRef, PlayerRef, ServerHost};
+use mod_api::{SoundSource, Tag, Text};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -28,6 +30,40 @@ pub fn server<T>(run: impl FnOnce(&mut Server) -> T) -> T {
 /// Le mode du joueur `uuid`.
 pub fn mode(uuid: u128) -> Mode {
     server(|s| s.modes.get(&uuid).copied().unwrap_or(Mode::DEFAULT))
+}
+
+/// `builderswand:mode` : le mode que le joueur a choisi (§5), pour ses coups suivants. Un code inconnu est ignoré,
+/// comme les messages invalides d'Ultimine : le joueur garde son mode, et sa connexion.
+pub fn on_mode(msg: ModeMsg, cx: &mut dyn IPayloadContext) -> Result<(), String> {
+    let player = cx.player().map_err(|e| format!("{e:?}"))?;
+    let Some(mode) = Mode::from_u8(msg.mode) else {
+        diag!("mode inconnu reçu : {}", msg.mode);
+        return Ok(());
+    };
+    server(|s| s.modes.insert(player.uuid(), mode));
+    Ok(())
+}
+
+/// `builderswand:undo` : un appui sur U (§9).
+pub fn on_undo(_msg: UndoMsg, cx: &mut dyn IPayloadContext) -> Result<(), String> {
+    let player = cx.player().map_err(|e| format!("{e:?}"))?;
+    let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+    undo(host, player);
+    Ok(())
+}
+
+/// Le joueur `uuid` a quitté le jeu : son historique est oublié (§9). Son mode aussi : son client le renvoie à la
+/// connexion.
+pub fn on_logout(uuid: u128) {
+    server(|s| {
+        s.history.remove(&uuid);
+        s.modes.remove(&uuid);
+    });
+}
+
+/// La dimension de `player` (`minecraft:overworld`), celle où ses coups sont notés.
+fn dimension(host: &dyn Host, player: PlayerRef) -> String {
+    player.dimension(host).map(|d| format!("{}:{}", d.namespace(), d.path())).unwrap_or_default()
 }
 
 /// Pourquoi la baguette ne fait rien.
@@ -188,10 +224,11 @@ pub fn on_use_on(
     let mut placed: Vec<Placed> = Vec::new();
     let mut halves: Vec<(Pos, BlockKey)> = Vec::new();
     let mut sound: Option<BlockState> = None;
+    let pose = Pose { level, block: plan.block, placed: &plan.placed, target: &plan.target };
     for &c in &plan.cells[..paid] {
         let at = add(c, face.normal());
         // L'état se calcule juste avant sa pose : la forme d'un escalier voit les escaliers déjà posés par ce coup.
-        let Some((state, orient, fluid)) = placed_state(&*host, &plan, at, face, look, upper_hit) else {
+        let Some((state, orient, fluid)) = placed_state(&*host, &pose, at, face, look, upper_hit) else {
             diag!("état à poser introuvable en {at:?}");
             continue;
         };
@@ -230,7 +267,7 @@ pub fn on_use_on(
     if let Some(living) = living {
         living.swing(host, Hand::Main, true);
     }
-    let dim = player.dimension(&*host).map(|d| format!("{}:{}", d.namespace(), d.path())).unwrap_or_default();
+    let dim = dimension(&*host, player);
     server(|s| s.history.entry(player.uuid()).or_default().push(Action::Place { dim, cells: placed }));
     InteractionResult::Success
 }
@@ -373,7 +410,7 @@ pub fn on_left_click(host: &mut dyn ServerHost, player: PlayerRef, pos: Pos, fac
     if let (true, Some(living)) = (survival && plan.tier.damageable(), living) {
         living.hurt_and_break(host, EquipmentSlot::MainHand, broken.len() as i32);
     }
-    let dim = player.dimension(&*host).map(|d| format!("{}:{}", d.namespace(), d.path())).unwrap_or_default();
+    let dim = dimension(&*host, player);
     server(|s| s.history.entry(player.uuid()).or_default().push(Action::Break { dim, cells: broken }));
     true
 }
@@ -392,9 +429,149 @@ fn merge(stacks: Vec<ItemStack>) -> Vec<ItemStack> {
     merged
 }
 
+/// Annule le dernier coup de baguette de `player`, s'il a eu lieu dans sa dimension (§9), et le dit dans sa barre
+/// d'action.
+fn undo(host: &mut dyn ServerHost, player: PlayerRef) {
+    let dim = dimension(&*host, player);
+    let action = server(|s| s.history.get_mut(&player.uuid()).and_then(|history| history.pop(&dim)));
+    let plan = action.and_then(|action| apply_undo(host, player, &action));
+    tell(host, player, &engine::undo_message(plan.as_ref()));
+}
+
+/// Applique l'annulation de `action`, et rend son plan ramené à ce qui a vraiment été fait (`done`, `take`). En
+/// créatif, rien n'est rendu ni repris (#31).
+fn apply_undo(host: &mut dyn ServerHost, player: PlayerRef, action: &Action) -> Option<UndoPlan> {
+    let creative = player.is_creative(&*host).unwrap_or(false);
+    let first = match action {
+        Action::Place { cells, .. } => cells.first()?.pos,
+        Action::Break { cells, .. } => cells.first()?.pos,
+    };
+    let Some(view) = WorldView::of_player(&*host, player, first) else {
+        diag!("le monde du joueur ne se lit pas : rien n'est annulé");
+        return None;
+    };
+    let level = view.level;
+    let mut plan = engine::undo_plan(action, &view, creative);
+    match action {
+        Action::Place { cells, .. } => unplace(host, player, level, cells, &mut plan),
+        Action::Break { cells, .. } => unbreak(host, player, level, cells, creative, &mut plan),
+    }
+    Some(plan)
+}
+
+/// Vide les cases de `plan.remove`, en y remettant la source d'eau ou de lave d'avant la pose (#49), et rend leur
+/// coût. Une case que le jeu refuse de vider n'est pas comptée, et rien n'est rendu pour elle.
+fn unplace(host: &mut dyn ServerHost, player: PlayerRef, level: LevelRef, cells: &[Placed], plan: &mut UndoPlan) {
+    let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+    for (pos, fluid) in &plan.remove {
+        let id = fluid.as_deref().unwrap_or("minecraft:air");
+        let written = host.block_state_id(id).map(|state| level.set_block(host, *pos, state, flags));
+        if matches!(written, Some(Ok(true))) {
+            continue;
+        }
+        diag!("case {pos:?} non vidée : {written:?}");
+        plan.done -= 1;
+        if let Some(cell) = cells.iter().find(|cell| cell.pos == *pos)
+            && let Some((_, count)) = plan.refund.iter_mut().find(|(item, _)| *item == cell.item)
+        {
+            *count = count.saturating_sub(cell.cost);
+        }
+    }
+    for (item, count) in &plan.refund {
+        refund(host, player, item, *count);
+    }
+}
+
+/// Remet les cases de `plan.restore` (§9). Chacune est payée par ce que sa casse avait rendu, pris d'abord dans
+/// l'inventaire dans l'ordre de §7.4. Une case que l'inventaire ne paie pas, ou que le jeu refuse, reste vide, et ce
+/// qui a été pris pour elle revient au joueur. `done`, `restore` et `take` ne comptent ensuite que les cases remises.
+fn unbreak(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    level: LevelRef,
+    cells: &[Broken],
+    creative: bool,
+    plan: &mut UndoPlan,
+) {
+    // Par objet : combien ont été pris, et combien ont payé une case remise.
+    let mut paid: Vec<(String, u32, u32)> = Vec::new();
+    for (item, wanted) in &plan.take {
+        let taken = Sources::of(&*host, player).take(host, player, item, *wanted);
+        paid.push((item.clone(), taken, 0));
+    }
+    let noted: HashMap<Pos, &Broken> = cells.iter().map(|cell| (cell.pos, cell)).collect();
+    let mut restored = Vec::new();
+    for (pos, block, orient) in std::mem::take(&mut plan.restore) {
+        let Some(cell) = noted.get(&pos) else {
+            continue;
+        };
+        let cost = if creative { 0 } else { cell.given };
+        let mut payment = paid.iter_mut().find(|(item, _, _)| *item == cell.item);
+        let left = payment.as_deref().map_or(0, |(_, taken, spent)| taken - spent);
+        // Il manque l'objet : la case est ignorée.
+        if cost > left || !restore(host, player, level, pos, &block, &orient) {
+            continue;
+        }
+        if let Some((_, _, spent)) = payment.as_mut() {
+            *spent += cost;
+        }
+        restored.push((pos, block, orient));
+    }
+    plan.take.clear();
+    for (item, taken, spent) in paid {
+        refund(host, player, &item, taken - spent);
+        if spent > 0 {
+            plan.take.push((item, spent));
+        }
+    }
+    plan.done = restored.len();
+    plan.restore = restored;
+}
+
+/// Remet le bloc `block` dans la case `pos`, dans l'état d'une pose à la baguette avec l'orientation notée à la casse
+/// (§9, §7.2). Rien d'autre de l'ancien état n'est remis. Faux quand le jeu refuse.
+fn restore(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    level: LevelRef,
+    pos: Pos,
+    block: &str,
+    orient: &[(String, String)],
+) -> bool {
+    let Some(key) = host.block_key(block) else {
+        diag!("{block} inconnu : la case {pos:?} n'est pas remise");
+        return false;
+    };
+    let Some(default) = host.block_state_default(key) else {
+        diag!("{block} sans état : la case {pos:?} n'est pas remise");
+        return false;
+    };
+    let placed = view::block_info(&*host, level, default, pos);
+    // La pose copie l'orientation de sa cible : ici le bloc lui-même, avec celle notée à la casse. Elle a toutes les
+    // propriétés d'orientation du bloc : la face, le regard et le point visé passés à `placed_state` ne servent pas.
+    let target = BlockInfo { props: orient.to_vec(), ..placed.clone() };
+    let pose = Pose { level, block: key, placed: &placed, target: &target };
+    let Some((state, _, _)) = placed_state(&*host, &pose, pos, Face::Up, Face::South, false) else {
+        diag!("état à remettre introuvable en {pos:?}");
+        return false;
+    };
+    match player.place_block(host, level, pos, state, true) {
+        Ok(()) => true,
+        Err(e) => {
+            diag!("case {pos:?} non remise : {e:?}");
+            false
+        }
+    }
+}
+
 /// « Baguette usée » dans la barre d'action de `player` (§6.4).
 fn worn(host: &mut dyn ServerHost, player: PlayerRef) {
-    if let Err(e) = player.action_bar(host, Text::literal("Baguette usée")) {
+    tell(host, player, "Baguette usée");
+}
+
+/// `line` dans la barre d'action de `player`.
+fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
+    if let Err(e) = player.action_bar(host, Text::literal(line)) {
         diag!("barre d'action : {e:?}");
     }
 }
@@ -480,16 +657,25 @@ fn drop_at_feet(host: &mut dyn ServerHost, player: PlayerRef, stack: ItemStack) 
     }
 }
 
+/// Le bloc qu'écrit une pose à la baguette (§7.2) : son type, son état par défaut tel que le moteur le voit, et la
+/// cible dont il copie l'orientation.
+struct Pose<'a> {
+    level: LevelRef,
+    block: BlockKey,
+    placed: &'a BlockInfo,
+    target: &'a BlockInfo,
+}
+
 /// L'état à poser dans la case `at` (§7.2), avec l'orientation à noter et la source de liquide qu'elle contenait.
 fn placed_state(
     host: &dyn Host,
-    plan: &Plan,
+    pose: &Pose,
     at: Pos,
     face: Face,
     look: Face,
     upper_hit: bool,
 ) -> Option<(BlockState, Vec<(String, String)>, Option<String>)> {
-    let level = plan.level;
+    let level = pose.level;
     let fluid = level.fluid_state(host, at).filter(|fluid| fluid.source).and_then(|fluid| {
         ["minecraft:water", "minecraft:lava"].into_iter().find(|id| host.fluid_key(id) == Some(fluid.fluid))
     });
@@ -497,8 +683,8 @@ fn placed_state(
     let snow_above = level
         .block(host, add(at, [0, 1, 0]))
         .is_some_and(|block| host.block_in_tag(block, "minecraft:snow") == Some(true));
-    let mut props = engine::placed_props(&plan.target, &plan.placed, face, look, upper_hit, water_source, snow_above);
-    if plan.placed.family == engine::Family::Stairs {
+    let mut props = engine::placed_props(pose.target, pose.placed, face, look, upper_hit, water_source, snow_above);
+    if pose.placed.family == engine::Family::Stairs {
         let get = |key: &str| props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         let facing = face_named(&get("facing")?)?;
         let half = get("half")?;
@@ -522,7 +708,7 @@ fn placed_state(
         props.push(("shape".to_string(), shape.to_string()));
     }
     let states = host.block_states();
-    let mut state = host.block_state_default(plan.block)?;
+    let mut state = host.block_state_default(pose.block)?;
     for (key, value) in &props {
         state = state.with(&states, key, value).ok()?;
     }

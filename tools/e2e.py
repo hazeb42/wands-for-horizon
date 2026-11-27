@@ -72,9 +72,10 @@ def scenario(function):
 
 
 def hold(item: str) -> None:
-    """Met `item` dans la main et la sélectionne (barre d'objets, case 1)."""
+    """Met `item` dans la main et la sélectionne (barre d'objets, case 1). La case 1 est écrite par son nom
+    (`hotbar.0`) : `weapon.mainhand` viserait encore l'ancienne case si le serveur n'a pas reçu la sélection."""
     ctl("select", 1)
-    ctl("command", f"item replace entity @s weapon.mainhand with {item}")
+    ctl("command", f"item replace entity @s hotbar.0 with {item}")
     ctl("wait", 2)
 
 
@@ -705,6 +706,281 @@ def break_creative():
     check(item_count("minecraft:stone") == 0, f"pierres reçues : {item_count('minecraft:stone')}")
     check(held().get("durability_left") == 131, f"durabilité : {held()}")
     check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+# --- Annuler avec U (§9) ----------------------------------------------------------------------
+# La même arène et les mêmes poses et casses que plus haut, suivies d'un appui sur U.
+
+
+def undo() -> str:
+    """Appuie sur U, comme un joueur, et rend le texte de la barre d'action qui suit. La barre est d'abord remise à
+    « - », pour ne pas relire le message d'un appui précédent. La touche reste enfoncée 2 ticks : le client la lit à
+    chaque tick."""
+    ctl("command", 'title @s actionbar "-"')
+    ctl("wait", 2)
+    ctl("key", "u", "down")
+    ctl("wait", 2)
+    ctl("key", "u", "up")
+    ctl("wait", 4)
+    return ctl_json("messages", 1)["actionbar"]
+
+
+def all_stone() -> int:
+    """La pierre du joueur : celle de son inventaire et celle qui est au sol près de lui."""
+    ground = sum(item["count"] for item in ground_items() if item["item"] == "minecraft:stone")
+    return item_count("minecraft:stone") + ground
+
+
+@scenario
+def undo_place():
+    """Une pose de 25 pierres, puis U : les 25 cases sont vides, les 25 pierres reviennent, l'usure reste (§9)."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    message = undo()
+    check(message == "Annulé : 25 blocs", f"barre d'action : {message!r}")
+    check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 64, f"pierres : {item_count('minecraft:stone')} au lieu de 64")
+    check(held().get("durability_left") == 225, f"l'usure a été rendue : {held()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+@scenario
+def undo_no_dupe():
+    """#29 : une pose de 25, une des pierres cassée à la main (pioche en fer : elle rend une pierre taillée), puis U,
+    pioche en main. Les 24 restantes sont retirées et rendues, pas la 25e : la pierre du joueur (inventaire et sol)
+    fait 63, les 64 du départ moins celle que la main a cassée, rien de plus."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    ctl("command", "item replace entity @s hotbar.1 with minecraft:iron_pickaxe")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    ctl("select", 2)
+    ctl("break", 20, 202, 12)
+    ctl("wait", 10)  # le butin rejoint le joueur
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 24}, f"après la casse à la main : {count(18, 202, 12, 22, 202, 16)}")
+    message = undo()
+    check(message == "Annulé : 24 blocs sur 25", f"barre d'action : {message!r}")
+    check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
+    check(all_stone() == 63, f"pierre du joueur : {all_stone()} au lieu de 63")
+    no_panic()
+
+
+@scenario
+def undo_break():
+    """Une casse de 9 pierres, puis U : les 9 cases reprennent leur pierre, l'inventaire en perd 9, l'usure reste
+    (§9)."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    give("minecraft:stone", 10)
+    floor_5x5()
+    wand_attack(20, 201, 14, "up")
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 16}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:stone") == 19, f"pierres après la casse : {item_count('minecraft:stone')}")
+    message = undo()
+    check(message == "Annulé : 9 blocs", f"barre d'action : {message!r}")
+    check(count(10, 201, 5, 30, 210, 25) == {"stone": 25}, f"après U : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 10, f"pierres : {item_count('minecraft:stone')} au lieu de 10")
+    check(held().get("durability_left") == 122, f"l'usure a été rendue : {held()}")
+    no_panic()
+
+
+@scenario
+def undo_break_short():
+    """Une casse de 9 pierres, dont 5 quittent ensuite l'inventaire : U ne remet que les 4 qu'il paie, et aucune case
+    sans son objet (§9)."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    floor_5x5()
+    wand_attack(20, 201, 14, "up")
+    check(item_count("minecraft:stone") == 9, f"pierres après la casse : {item_count('minecraft:stone')}")
+    ctl("command", "clear @s minecraft:stone 5")
+    ctl("wait", 2)
+    message = undo()
+    check(message == "Annulé : 4 blocs sur 9", f"barre d'action : {message!r}")
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 20}, f"après U : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:stone") == 0, f"pierres : {item_count('minecraft:stone')} au lieu de 0")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+@scenario
+def undo_ore_not_restored():
+    """Les minerais ne sont jamais remis (§3, §9). Une couche ne contient qu'un type de bloc : 2 pierres et 1 minerai
+    de diamant se cassent en deux coups, baguette en diamant. Le premier U, sur le minerai, ne remet rien et ne
+    reprend pas le diamant (« Annulé : 0 blocs sur 1 ») ; le second remet les 2 pierres."""
+    reset_arena("survival")
+    hold("builderswand:diamond_wand")
+    ctl("fill", 18, 201, 14, 19, 201, 14, "stone")
+    ctl("setblock", 21, 201, 14, "diamond_ore")
+    wand_attack(19, 201, 14, "up")
+    wand_attack(21, 201, 14, "up")
+    ctl("wait", 20)  # les orbes rejoignent le joueur
+    check(count(10, 201, 5, 30, 210, 25) == {}, f"blocs après les casses : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 2, f"pierres : {item_count('minecraft:stone')}")
+    check(item_count("minecraft:diamond") == 1, f"diamants : {item_count('minecraft:diamond')}")
+    message = undo()
+    check(message == "Annulé : 0 blocs sur 1", f"barre d'action après le premier U : {message!r}")
+    check(count(10, 201, 5, 30, 210, 25) == {}, f"remis après le premier U : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:diamond") == 1, f"diamant repris : {item_count('minecraft:diamond')}")
+    message = undo()
+    check(message == "Annulé : 2 blocs", f"barre d'action après le second U : {message!r}")
+    check(count(10, 201, 5, 30, 210, 25) == {"stone": 2}, f"remis après le second U : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 0, f"pierres : {item_count('minecraft:stone')} au lieu de 0")
+    check(item_count("minecraft:diamond") == 1, f"diamants : {item_count('minecraft:diamond')}")
+    no_panic()
+
+
+@scenario
+def undo_water():
+    """#49 : devant un mur de pierre 5×2, une source d'eau tenue par du verre. La pose de pierre la remplit avec 8
+    autres cases, puis U : la source revient dans sa case, les autres cases sont vides."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    ctl("fill", 18, 201, 13, 22, 202, 13, "stone")
+    for x, y, z in ((17, 201, 12), (18, 201, 11), (19, 201, 12)):
+        ctl("setblock", x, y, z, "glass")
+    ctl("setblock", 18, 201, 12, "water")
+    wand_click(20, 202, 13, "north")
+    front = count(18, 201, 12, 22, 202, 12)
+    check(front == {"stone": 9, "glass": 1}, f"devant le mur : {front}")
+    message = undo()
+    check(message == "Annulé : 9 blocs", f"barre d'action : {message!r}")
+    water = ctl_json("block", 18, 201, 12)["state"]
+    check(water.startswith("minecraft:water") and "level=0" in water, f"la source n'est pas revenue : {water}")
+    front = count(18, 201, 12, 22, 202, 12)
+    check(front.get("stone", 0) == 0, f"devant le mur après U : {front}")
+    check(item_count("minecraft:stone") == 64, f"pierres : {item_count('minecraft:stone')} au lieu de 64")
+    no_panic()
+
+
+@scenario
+def undo_ten():
+    """11 poses d'un bloc, baguette en pierre, sur la face ouest d'une ligne qui grandit vers l'ouest (le joueur suit
+    pour viser la nouvelle face), puis 11 appuis sur U : les 10 dernières poses sont annulées, une par appui, et le
+    11e dit « Rien à annuler ». La première pose reste (§9)."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    give("minecraft:stone", 64)
+    ctl("setblock", 31, 202, 13, "stone")
+    for x in range(31, 20, -1):
+        ctl("tp", x - 1.5, 201, 10.5)
+        wand_click(x, 202, 13, "west")
+    line = count(15, 202, 13, 35, 202, 13)
+    check(line == {"stone": 12}, f"ligne posée : {line}")
+    check(item_count("minecraft:stone") == 53, f"pierres après les poses : {item_count('minecraft:stone')}")
+    for i in range(10):
+        message = undo()
+        check(message == "Annulé : 1 blocs", f"barre d'action au U n° {i + 1} : {message!r}")
+    message = undo()
+    check(message == "Rien à annuler", f"barre d'action au 11e U : {message!r}")
+    line = count(15, 202, 13, 35, 202, 13)
+    check(line == {"stone": 2}, f"ligne après les U : {line}")
+    check(ctl_json("block", 30, 202, 13)["state"] == "minecraft:stone", "la première pose a été annulée")
+    check(item_count("minecraft:stone") == 63, f"pierres : {item_count('minecraft:stone')} au lieu de 63")
+    no_panic()
+
+
+@scenario
+def undo_relog_and_dimension():
+    """Point de vigilance 5. Une pose, puis le monde quitté et rouvert : U dit « Rien à annuler », sans rien rendre ni
+    retirer. Une autre pose, puis le Nether : U dit « Rien à annuler » ; de retour dans l'Overworld, U l'annule."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    ctl("disconnect")
+    ctl("open", "arene")
+    ctl("wait-ready")
+    ctl("wait", 20)
+    message = undo()
+    check(message == "Rien à annuler", f"après la reconnexion : {message!r}")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"après la reconnexion : {count(18, 202, 12, 22, 202, 16)}")
+    check(item_count("minecraft:stone") == 39, f"pierres après la reconnexion : {item_count('minecraft:stone')}")
+
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"seconde pose : {count(18, 202, 12, 22, 202, 16)}")
+    # En créatif le temps d'arriver : la case d'arrivée peut être dans la roche. Puis une poche d'air et un sol, et le
+    # joueur remis dessus, s'il est tombé entre-temps.
+    ctl("command", "gamemode creative")
+    ctl("command", "execute in minecraft:the_nether run tp @s 0.5 120 0.5")
+    ctl("wait-ready")
+    ctl("command", "fill -2 120 -2 2 123 2 minecraft:air")
+    ctl("command", "fill -2 119 -2 2 119 2 minecraft:obsidian")
+    ctl("command", "tp @s 0.5 120 0.5")
+    ctl("command", "gamemode survival")
+    ctl("wait", 5)
+    dimension = ctl_json("state")["dimension"]
+    check(dimension == "minecraft:the_nether", f"le joueur n'est pas dans le Nether : {dimension}")
+    message = undo()
+    check(message == "Rien à annuler", f"dans le Nether : {message!r}")
+    check(item_count("minecraft:stone") == 39, f"pierres dans le Nether : {item_count('minecraft:stone')}")
+    ctl("command", "execute in minecraft:overworld run tp @s 20.5 201 10.5")
+    ctl("wait-ready")
+    ctl("wait", 5)
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"retour du Nether : {count(18, 202, 12, 22, 202, 16)}")
+    message = undo()
+    check(message == "Annulé : 25 blocs", f"de retour dans l'Overworld : {message!r}")
+    check(item_count("minecraft:stone") == 64, f"pierres de retour : {item_count('minecraft:stone')}")
+    no_panic()
+
+
+@scenario
+def undo_stairs_shape():
+    """Des escaliers posés devant un mur, puis, à la main, un escalier derrière celui du bout, qui le change en coin
+    intérieur : U retire quand même les 25, car la forme ne compte pas (§9). L'escalier posé à la main reste."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    offhand("minecraft:oak_stairs", 64)
+    ctl("fill", 18, 201, 13, 22, 205, 13, "stone")
+    wand_click(20, 203, 13, "north")
+    check(count(18, 201, 12, 22, 205, 12) == {"oak_stairs": 25}, f"devant le mur : {count(18, 201, 12, 22, 205, 12)}")
+    before = ctl_json("block", 18, 201, 12)["state"]
+    ctl("command", "setblock 18 201 11 minecraft:oak_stairs[facing=west]")
+    ctl("wait", 3)
+    after = ctl_json("block", 18, 201, 12)["state"]
+    check("shape=straight" in before and "shape=inner" in after, f"la forme n'a pas changé : {before} → {after}")
+    message = undo()
+    check(message == "Annulé : 25 blocs", f"barre d'action : {message!r}")
+    check(count(18, 201, 12, 22, 205, 12) == {}, f"après U : {count(18, 201, 12, 22, 205, 12)}")
+    check(ctl_json("block", 18, 201, 11)["state"].startswith("minecraft:oak_stairs"), "l'escalier posé à la main est parti")
+    check(item_count("minecraft:oak_stairs") == 64, f"escaliers : {item_count('minecraft:oak_stairs')} au lieu de 64")
+    no_panic()
+
+
+@scenario
+def undo_creative():
+    """#31 : en créatif, U retire une pose sans rien rendre, et remet une casse sans rien reprendre (§9)."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    message = undo()
+    check(message == "Annulé : 25 blocs", f"barre d'action après la pose : {message!r}")
+    check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 64, f"pierres après la pose : {item_count('minecraft:stone')} au lieu de 64")
+    wand_attack(20, 201, 14, "up")
+    check(count(18, 201, 12, 22, 201, 16) == {}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
+    message = undo()
+    check(message == "Annulé : 25 blocs", f"barre d'action après la casse : {message!r}")
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 25}, f"sol après U : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:stone") == 64, f"pierres après la casse : {item_count('minecraft:stone')} au lieu de 64")
     no_panic()
 
 

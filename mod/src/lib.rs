@@ -5,8 +5,10 @@
 //! - `engine.rs` : les couches, les modes, le paiement et l'annulation, sans rien du jeu
 //!   (tests/engine).
 //! - `view.rs` : le monde tel que le moteur le voit, côté client et côté serveur, et les piles qui paient.
-//! - `server.rs` : le mode et l'historique de chaque joueur, la pose au clic droit et la casse au clic gauche.
-//! - `client.rs` : ce que la baguette fera du bloc visé, vu du client.
+//! - `server.rs` : le mode et l'historique de chaque joueur, la pose au clic droit, la casse au clic gauche et
+//!   l'annulation.
+//! - `client.rs` : les touches, l'appui sur U, et ce que la baguette fera du bloc visé, vu du client.
+//! - `net.rs` : les deux messages du client au serveur, le mode et l'annulation.
 
 /// Un diagnostic sur la sortie d'erreur du jeu. Le SDK ne passe pas de journal aux mods, et le
 /// `log` de crates.io serait une autre copie du crate, sans logger branché.
@@ -16,13 +18,14 @@ macro_rules! diag {
 
 mod client;
 mod engine;
+mod net;
 mod server;
 mod view;
 
 use engine::Face;
-use mod_api::{self, ClientHost, Flow, Hand, Hooks, HostSide, InteractionAttempt, InteractionKey};
-use mod_api::{InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart, LeftClickBlockEvent, Registrar};
-use mod_api::{RegistrationContext, ServerHost, UseOnEvent};
+use mod_api::{self, ClientHost, ClientTickPostEvent, Flow, Hand, Hooks, HostSide, InteractionAttempt, InteractionKey};
+use mod_api::{InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart, LeftClickBlockEvent};
+use mod_api::{PlayerLoggedOutEvent, Registrar, RegistrationContext, ServerHost, UseOnEvent};
 
 /// Les cinq baguettes (§4).
 const WANDS: [&str; 5] = [
@@ -38,12 +41,25 @@ struct BuilderWand;
 
 #[mod_api::horizon_mod]
 impl Hooks for BuilderWand {
-    /// Le comportement des baguettes ; leurs objets viennent de data/builderswand/horizon/item/.
+    /// Le comportement des baguettes, dont les objets viennent de data/builderswand/horizon/item/, les touches
+    /// (Options > Commandes) et les deux messages.
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
         for id in WANDS {
             let item = r.item_key(id);
             r.item_part(item, Wand);
         }
+        client::register_keys(r);
+        net::register(r);
+    }
+
+    /// Les touches, à chaque tick du client.
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
+        client::tick(host);
+    }
+
+    /// Un joueur quitte le jeu : son historique d'annulation est oublié (§9).
+    fn player_logged_out(&self, _host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
+        server::on_logout(event.player);
     }
 
     /// Clic gauche sur un bloc : la baguette en main principale casse la couche d'un coup, et le clic s'arrête là,
