@@ -99,6 +99,30 @@ fn breakable_cases() {
 }
 
 #[test]
+fn breakable_refuses_blocks_silk_touch_does_not_return() {
+    // Ces blocs sont des cubes pleins sans propriété : ce sont bien des blocs de construction, récoltables
+    // et de dureté valide. Seul leur butin de Toucher de soie (pas le bloc lui-même) les fait refuser.
+    for id in [
+        "minecraft:budding_amethyst",
+        "minecraft:reinforced_deepslate",
+        "minecraft:infested_stone",
+        "minecraft:infested_deepslate",
+    ] {
+        let b = block(id, Family::Plain, true, false, &[]);
+        assert!(is_building_block(&b), "{id}");
+        assert!(!breakable(&b, false, 1.5, true), "{id}");
+        // Même passé pour un minerai.
+        assert!(!breakable(&b, true, 1.5, true), "{id} (ore)");
+    }
+    // Un bloc proche par le nom, mais ordinaire, reste cassable : la pierre, l'améthyste et l'ardoise.
+    assert!(breakable(&stone(), false, 1.5, true));
+    let amethyst = block("minecraft:amethyst_block", Family::Plain, true, false, &[]);
+    assert!(breakable(&amethyst, false, 1.5, true));
+    let deepslate = block("minecraft:deepslate", Family::Plain, true, false, &[("axis", "y")]);
+    assert!(breakable(&deepslate, false, 3.0, true));
+}
+
+#[test]
 fn double_slab_drops_two() {
     let props = |kind: &str| vec![("type".to_string(), kind.to_string()), ("waterlogged".to_string(), "false".to_string())];
     assert_eq!(self_drop_count(&props("double")), 2);

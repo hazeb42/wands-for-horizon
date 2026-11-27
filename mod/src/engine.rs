@@ -605,11 +605,28 @@ pub fn vanilla_tools(tier: Tier) -> [&'static str; 4] {
     }
 }
 
+/// Les blocs dont le butin de Toucher de soie n'est pas le bloc lui-même (§8.3) : le gisement
+/// d'améthyste et l'ardoise des abîmes renforcée ne rendent rien, un bloc infesté rend le bloc sain.
+/// La baguette ne les casse pas : elle créerait un objet que la survie ne peut pas obtenir. Le joueur les
+/// mine à la main, comme d'habitude. `INFESTED_PREFIX` couvre toute la famille `minecraft:infested_*`.
+const NO_SELF_DROP: [&str; 2] = ["minecraft:budding_amethyst", "minecraft:reinforced_deepslate"];
+const INFESTED_PREFIX: &str = "minecraft:infested_";
+
+/// Le Toucher de soie rendrait-il autre chose que ce bloc (voir `NO_SELF_DROP`) ?
+fn silk_touch_drop_differs(id: &str) -> bool {
+    NO_SELF_DROP.contains(&id) || id.starts_with(INFESTED_PREFIX)
+}
+
 /// La baguette casse-t-elle ce bloc (§8.1) ? Il faut un bloc de construction ou un minerai (`ore`),
 /// récoltable par la baguette (`harvestable`, fourni par la vue d'après la règle du bon outil), de dureté
-/// non négative, et sans entité de bloc : un coffre ne se casse jamais, même passé pour un minerai.
+/// non négative, et sans entité de bloc : un coffre ne se casse jamais, même passé pour un minerai. Les
+/// blocs dont le Toucher de soie ne rend pas le bloc lui-même (`silk_touch_drop_differs`) sont refusés.
 pub fn breakable(b: &BlockInfo, ore: bool, hardness: f32, harvestable: bool) -> bool {
-    (is_building_block(b) || ore) && harvestable && hardness >= 0.0 && !b.has_block_entity
+    (is_building_block(b) || ore)
+        && harvestable
+        && hardness >= 0.0
+        && !b.has_block_entity
+        && !silk_touch_drop_differs(&b.id)
 }
 
 /// Le nombre d'objets du bloc lui-même que rend un bloc de construction cassé (§8.3) : 2 pour une dalle
