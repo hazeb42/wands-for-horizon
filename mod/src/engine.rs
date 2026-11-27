@@ -547,3 +547,73 @@ pub fn affordable(cost: u32, available: u32, cells: usize) -> usize {
     }
     cells.min((available / cost) as usize)
 }
+
+// ---------------------------------------------------------------------------------------------
+// Les règles de casse et les minerais (§8.1 à §8.3)
+// ---------------------------------------------------------------------------------------------
+
+/// Les tags de bloc des minerais vanilla (§8.3). Ils servent quand le tag commun `c:ores` n'existe pas ;
+/// les deux minerais du Nether n'ont aucun de ces tags, ils sont dans `NETHER_ORES`.
+pub const ORE_TAGS: &[&str] = &[
+    "minecraft:coal_ores",
+    "minecraft:iron_ores",
+    "minecraft:copper_ores",
+    "minecraft:gold_ores",
+    "minecraft:redstone_ores",
+    "minecraft:emerald_ores",
+    "minecraft:lapis_ores",
+    "minecraft:diamond_ores",
+];
+
+/// Les deux minerais du Nether, reconnus par leur id (§8.3).
+pub const NETHER_ORES: [&str; 2] = ["minecraft:nether_quartz_ore", "minecraft:nether_gold_ore"];
+
+/// Le bloc `id`, de tags `tags` (leurs ids, par exemple `c:ores`), est-il un minerai (§8.3) ? Oui si l'un
+/// de ses tags est `c:ores` ou l'un des `ORE_TAGS`, ou si son id est l'un des deux minerais du Nether.
+pub fn is_ore(id: &str, tags: &[String]) -> bool {
+    NETHER_ORES.contains(&id) || tags.iter().any(|tag| tag == "c:ores" || ORE_TAGS.contains(&tag.as_str()))
+}
+
+/// Les quatre outils vanilla du matériau de la baguette (§8.2), dans l'ordre : pioche, hache, pelle, houe.
+/// L'incassable compte comme de la netherite.
+pub fn vanilla_tools(tier: Tier) -> [&'static str; 4] {
+    match tier {
+        Tier::Stone => [
+            "minecraft:stone_pickaxe",
+            "minecraft:stone_axe",
+            "minecraft:stone_shovel",
+            "minecraft:stone_hoe",
+        ],
+        Tier::Iron => [
+            "minecraft:iron_pickaxe",
+            "minecraft:iron_axe",
+            "minecraft:iron_shovel",
+            "minecraft:iron_hoe",
+        ],
+        Tier::Diamond => [
+            "minecraft:diamond_pickaxe",
+            "minecraft:diamond_axe",
+            "minecraft:diamond_shovel",
+            "minecraft:diamond_hoe",
+        ],
+        Tier::Netherite | Tier::Unbreakable => [
+            "minecraft:netherite_pickaxe",
+            "minecraft:netherite_axe",
+            "minecraft:netherite_shovel",
+            "minecraft:netherite_hoe",
+        ],
+    }
+}
+
+/// La baguette casse-t-elle ce bloc (§8.1) ? Il faut un bloc de construction ou un minerai (`ore`),
+/// récoltable par la baguette (`harvestable`, fourni par la vue d'après la règle du bon outil), de dureté
+/// non négative, et sans entité de bloc : un coffre ne se casse jamais, même passé pour un minerai.
+pub fn breakable(b: &BlockInfo, ore: bool, hardness: f32, harvestable: bool) -> bool {
+    (is_building_block(b) || ore) && harvestable && hardness >= 0.0 && !b.has_block_entity
+}
+
+/// Le nombre d'objets du bloc lui-même que rend un bloc de construction cassé (§8.3) : 2 pour une dalle
+/// double (`type=double`), 1 sinon.
+pub fn self_drop_count(props: &[(String, String)]) -> u32 {
+    if props.iter().any(|(key, value)| key == "type" && value == "double") { 2 } else { 1 }
+}
