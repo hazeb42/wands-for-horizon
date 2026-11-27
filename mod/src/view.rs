@@ -8,6 +8,8 @@ use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
 const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
 /// Les seules entités qui n'empêchent pas une pose : les objets au sol et les orbes d'XP (§7.3).
 const LOOSE: [&str; 2] = ["minecraft:item", "minecraft:experience_orb"];
+/// Les entités accrochées, que `LevelRef::entities_in` ne voit pas : le serveur les lit dans `all_entities`.
+const HANGING: [&str; 3] = ["minecraft:item_frame", "minecraft:glow_item_frame", "minecraft:painting"];
 /// Les barrières, murets et vitres, par leurs tags. Les barreaux de fer n'ont pas de tag : `BARS`.
 const CONNECTED_TAGS: [&str; 3] = ["minecraft:fences", "minecraft:walls", "c:glass_panes"];
 const BARS: &str = "minecraft:iron_bars";
@@ -18,6 +20,12 @@ const FULL: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 fn cell(pos: Pos) -> [f64; 6] {
     let [x, y, z] = pos.map(f64::from);
     [x, y, z, x + 1.0, y + 1.0, z + 1.0]
+}
+
+/// Deux boîtes `[min_x, min_y, min_z, max_x, max_y, max_z]` ont-elles un volume commun ? Le contact par une face ne
+/// compte pas, comme pour `AABB.intersects`.
+fn intersects(a: &[f64; 6], b: &[f64; 6]) -> bool {
+    (0..3).all(|axis| a[axis] < b[axis + 3] && a[axis + 3] > b[axis])
 }
 
 /// Les propriétés d'un état, nom puis valeur.
@@ -78,6 +86,8 @@ pub struct WorldView<'h> {
     heights: (i32, i32),
     /// `[min_x, min_z, max_x, max_z]`. Le client ne la lit pas : seul le serveur l'applique.
     border: Option<[f64; 4]>,
+    /// Les boîtes des cadres et des tableaux du niveau. Le client ne les lit pas (`all_entities` est du serveur).
+    hanging: Vec<[f64; 6]>,
 }
 
 impl<'h> WorldView<'h> {
@@ -85,6 +95,14 @@ impl<'h> WorldView<'h> {
         let level = player.level(host)?;
         let (min_y, height) = level.height(host)?;
         let builder = matches!(player.game_mode(host), Some(GameMode::Survival | GameMode::Creative));
+        let hanging = level
+            .all_entities(host)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entity| entity.kind(host).is_some_and(|kind| HANGING.contains(&kind.id(host).as_str())))
+            .filter_map(|entity| entity.bounding_box(host))
+            .map(|[min, max]| [min[0], min[1], min[2], max[0], max[1], max[2]])
+            .collect();
         Some(WorldView {
             host,
             level,
@@ -92,6 +110,7 @@ impl<'h> WorldView<'h> {
             builder,
             heights: (min_y, min_y + height),
             border: level.world_border(host),
+            hanging,
         })
     }
 
@@ -127,7 +146,8 @@ impl LayerView for WorldView<'_> {
     }
 
     /// §7.3 : de l'air ou un bloc du tag `minecraft:replaceable` (la neige à une seule épaisseur), dans la hauteur
-    /// du monde et la bordure, sans autre entité que des objets au sol et des orbes, pour un joueur qui pose.
+    /// du monde et la bordure, sans autre entité que des objets au sol et des orbes (cadres et tableaux compris),
+    /// pour un joueur qui pose.
     fn front_free(&self, pos: Pos) -> Option<bool> {
         let host = self.host;
         if !self.builder || !(self.heights.0..self.heights.1).contains(&pos[1]) || !self.inside_border(pos) {
@@ -145,7 +165,11 @@ impl LayerView for WorldView<'_> {
         if !replaceable || thick_snow {
             return Some(false);
         }
-        let [x1, y1, z1, x2, y2, z2] = cell(pos);
+        let cell = cell(pos);
+        if self.hanging.iter().any(|hanging| intersects(hanging, &cell)) {
+            return Some(false);
+        }
+        let [x1, y1, z1, x2, y2, z2] = cell;
         let entities = self.level.entities_in(host, [x1, y1, z1], [x2, y2, z2])?;
         Some(entities.into_iter().all(|entity| {
             entity.kind(host).is_some_and(|kind| LOOSE.contains(&kind.id(host).as_str()))

@@ -4,7 +4,7 @@
 use crate::engine::{self, Action, BlockInfo, Face, History, Mode, Placed, Pos, Tier};
 use crate::view::{self, ORIENTATION, Sources, WorldView};
 use mod_api::{BlockHit, BlockKey, BlockState, EquipmentSlot, Hand, Host, HostBlockStates, InteractionResult};
-use mod_api::{ItemStack, LevelRef, PlayerRef, ServerHost, SoundSource, Text};
+use mod_api::{Identifier, ItemStack, LevelRef, PlayerRef, ServerHost, SoundSource, Tag, Text};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -149,53 +149,71 @@ pub fn on_use_on(
         }
         Err(Refusal::Nothing) => return InteractionResult::Pass,
     };
-    let sources = Sources::of(&*host, player);
     let look = player.entity().rotation(&*host).map_or(Face::South, |[yaw, _]| look(yaw));
     // Le point visé est-il dans la moitié haute du bloc ? Il oriente les escaliers et les dalles posés de côté.
     let upper_hit = hit.point[1] - f64::from(pos[1]) > 0.5;
     let level = plan.level;
+    let living = host.living(player.entity());
+    let pays = !plan.creative;
+    let wears = pays && plan.tier.damageable();
+    // L'usure doit pouvoir s'appliquer, sinon rien n'est posé : la baguette est toujours en main principale, la case
+    // où `hurt_and_break` l'use. Son retour ne le confirme pas (il vaut `None` après une usure faite) : c'est vérifié ici.
+    let wand_held = living
+        .and_then(|living| living.hand_item(&*host, Hand::Main))
+        .is_some_and(|held| held.item() == stack.item());
+    if wears && !wand_held {
+        diag!("la baguette n'est plus en main principale : rien n'est posé");
+        return InteractionResult::Pass;
+    }
+    // Le paiement d'abord : seules les cases payées entièrement sont posées (§7.4).
+    let mut paid = plan.cells.len();
+    if pays {
+        let wanted = plan.cells.len() as u32 * plan.cost;
+        let taken = Sources::of(&*host, player).take(host, player, &plan.item, wanted);
+        if taken < wanted {
+            diag!("{taken} {} pris sur {wanted}", plan.item);
+        }
+        paid = (taken / plan.cost) as usize;
+        refund(host, player, &plan.item, taken % plan.cost);
+    }
+    if paid == 0 {
+        return InteractionResult::Pass;
+    }
+    let cost = if pays { plan.cost } else { 0 };
     let mut placed: Vec<Placed> = Vec::new();
     let mut halves: Vec<(Pos, BlockKey)> = Vec::new();
     let mut sound: Option<BlockState> = None;
-    for &c in &plan.cells {
+    for &c in &plan.cells[..paid] {
         let at = add(c, face.normal());
+        // L'état se calcule juste avant sa pose : la forme d'un escalier voit les escaliers déjà posés par ce coup.
         let Some((state, orient, fluid)) = placed_state(&*host, &plan, at, face, look, upper_hit) else {
             diag!("état à poser introuvable en {at:?}");
             continue;
         };
-        if let Some(half) = other_half(&*host, level, at) {
-            halves.push(half);
-        }
+        let half = other_half(&*host, level, at);
         match player.place_block(host, level, at, state, true) {
             Ok(()) => {
                 sound.get_or_insert(state);
-                let cost = if plan.creative { 0 } else { plan.cost };
+                halves.extend(half);
                 placed.push(Placed { pos: at, block: plan.placed.id.clone(), orient, item: plan.item.clone(), cost, fluid });
             }
             Err(e) => diag!("pose refusée en {at:?} : {e:?}"),
         }
     }
+    // Une case qui n'a pas été posée ne coûte rien : son paiement est rendu, et elle n'est pas notée.
+    refund(host, player, &plan.item, (paid - placed.len()) as u32 * cost);
     let Some(state) = sound else {
         return InteractionResult::Pass;
     };
+    // 1 point d'usure par case posée ; Solidité s'applique point par point.
+    if let (true, Some(living)) = (wears, living) {
+        living.hurt_and_break(host, EquipmentSlot::MainHand, placed.len() as i32);
+    }
     // Une herbe sur deux blocs part en entier (§7.3) : l'autre moitié, si la pose ne l'a pas déjà emportée.
     if let Some(air) = host.block_state_id("minecraft:air") {
         for (half, block) in halves {
             if level.block(&*host, half) == Some(block) {
                 let _ = player.place_block(host, level, half, air, true);
-            }
-        }
-    }
-    let n = placed.len() as u32;
-    let living = host.living(player.entity());
-    if !plan.creative {
-        let taken = sources.take(host, player, &plan.item, n * plan.cost);
-        if taken < n * plan.cost {
-            diag!("{taken} {} pris sur {}", plan.item, n * plan.cost);
-        }
-        if plan.tier.damageable() {
-            if let Some(living) = living {
-                living.hurt_and_break(host, EquipmentSlot::MainHand, n as i32);
             }
         }
     }
@@ -210,6 +228,30 @@ pub fn on_use_on(
     let dim = player.dimension(&*host).map(|d| format!("{}:{}", d.namespace(), d.path())).unwrap_or_default();
     server(|s| s.history.entry(player.uuid()).or_default().push(Action::Place { dim, cells: placed }));
     InteractionResult::Success
+}
+
+/// Rend `count` objets `item` au joueur, en piles de la taille permise, comme `/give`.
+fn refund(host: &mut dyn ServerHost, player: PlayerRef, item: &str, count: u32) {
+    if count == 0 {
+        return;
+    }
+    let Some(key) = Identifier::parse(item).ok().and_then(|id| host.item_key(&id)) else {
+        diag!("{count} {item} à rendre : objet inconnu");
+        return;
+    };
+    let max = match host.item_default_component(key, "minecraft:max_stack_size") {
+        Some(Tag::Int(n)) => u32::try_from(n).unwrap_or(1).max(1),
+        _ => 64,
+    };
+    let mut left = count;
+    while left > 0 {
+        let n = left.min(max);
+        let given = ItemStack::new(key, n).map(|stack| player.give_stack(host, stack));
+        if !matches!(given, Some(Ok(()))) {
+            diag!("{n} {item} non rendus : {given:?}");
+        }
+        left -= n;
+    }
 }
 
 /// L'état à poser dans la case `at` (§7.2), avec l'orientation à noter et la source de liquide qu'elle contenait.

@@ -385,6 +385,39 @@ def place_not_enough():
 
 
 @scenario
+def place_durability_limit():
+    """Une baguette en fer à 6 de durabilité pose 5 blocs sur 25 cases, en paie 5 et finit à 1 : elle ne se casse
+    jamais elle-même (§6.4)."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand[damage=244]")
+    check(held().get("durability_left") == 6, f"durabilité de départ : {held()}")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 5}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 59, f"pierres restantes : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 1, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def place_double_slab_cost():
+    """Une dalle double coûte 2 dalles (§7.5) : sur un sol de dalles doubles, avec 3 dalles, une seule dalle double est
+    posée, 2 dalles sont prises et 1 reste."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone_slab", 3)
+    ctl("command", "fill 18 201 12 22 201 16 minecraft:stone_slab[type=double]")
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone_slab": 1}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    state = ctl_json("block", 20, 202, 14)["state"]
+    check(state.startswith("minecraft:stone_slab") and "type=double" in state, f"la dalle posée : {state}")
+    check(item_count("minecraft:stone_slab") == 1, f"dalles restantes : {item_count('minecraft:stone_slab')}")
+    check(held().get("durability_left") == 249, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
 def place_player_cells_excluded():
     """Point de vigilance 1 : le joueur debout sur le sol 5×5, à cheval sur deux cases (x = 20.0). Ses deux cases restent
     vides, les 23 autres sont posées : il n'est jamais enfermé."""
