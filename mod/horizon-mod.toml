@@ -1,0 +1,15 @@
+id = "builderswand"
+name = "Builder's Wand"
+version = "0.1.0"
+description = "Cinq baguettes qui prolongent ou retirent d'un coup une couche de blocs, avec aperçu, modes de verrouillage et annulation."
+authors = []
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+# Le SDK de la nightly du 19 novembre 2026 (f00125f), le seul en cache : celui de la nightly du 22 (f1bb66f) n'est plus
+# téléchargeable. Le jeu f1bb66f charge les mods wasm construits avec lui (preuve : le scénario mod_loaded).
+[native]
+game = "26.3"
+horizon = "f00125f61f794aaa3d4e950d301f353b35b6ee3d"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

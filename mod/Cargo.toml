@@ -1,0 +1,9 @@
+[package]
+name = "builderswand"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Le SDK épinglé, que l'outil de mod télécharge dans .horizon/sdk/.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
