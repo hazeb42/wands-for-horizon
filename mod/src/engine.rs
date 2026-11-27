@@ -18,6 +18,17 @@ pub enum Axis {
     Z,
 }
 
+impl Axis {
+    /// Le nom d'un axe dans l'état d'un bloc (`axis=x`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        }
+    }
+}
+
 /// Une face de bloc, par sa normale vers l'extérieur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Face {
@@ -61,6 +72,53 @@ impl Face {
             Face::Down | Face::Up => Axis::Y,
             Face::North | Face::South => Axis::Z,
             Face::West | Face::East => Axis::X,
+        }
+    }
+
+    /// Le nom d'une face dans l'état d'un bloc (`facing=north`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Face::Down => "down",
+            Face::Up => "up",
+            Face::North => "north",
+            Face::South => "south",
+            Face::West => "west",
+            Face::East => "east",
+        }
+    }
+
+    /// La face d'en face.
+    pub fn opposite(self) -> Face {
+        match self {
+            Face::Down => Face::Up,
+            Face::Up => Face::Down,
+            Face::North => Face::South,
+            Face::South => Face::North,
+            Face::West => Face::East,
+            Face::East => Face::West,
+        }
+    }
+
+    /// La face suivante dans le sens des aiguilles d'une montre vu du dessus : nord, est, sud, ouest. Sans
+    /// effet sur le haut et le bas.
+    pub fn clockwise(self) -> Face {
+        match self {
+            Face::North => Face::East,
+            Face::East => Face::South,
+            Face::South => Face::West,
+            Face::West => Face::North,
+            vertical => vertical,
+        }
+    }
+
+    /// La face suivante dans le sens inverse : nord, ouest, sud, est. Sans effet sur le haut et le bas.
+    pub fn counter_clockwise(self) -> Face {
+        match self {
+            Face::North => Face::West,
+            Face::West => Face::South,
+            Face::South => Face::East,
+            Face::East => Face::North,
+            vertical => vertical,
         }
     }
 }
@@ -272,4 +330,220 @@ pub fn limit(tier: Tier, durability_left: Option<u32>, affordable: Option<usize>
         n = n.min(affordable);
     }
     n
+}
+
+// ---------------------------------------------------------------------------------------------
+// Les blocs de construction, l'état posé et le paiement (§7.0 à §7.2, §7.4)
+// ---------------------------------------------------------------------------------------------
+
+/// Les barrières, vitres et murets sont-ils des blocs de construction (§7.0) ? Fermé : leurs connexions
+/// ne sont pas encore calculées. La tâche 11 les ouvre en passant cette constante à `true`.
+pub const CONNECTED_ENABLED: bool = false;
+
+/// La famille d'un bloc : ce que le mod sait calculer de son état.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    /// Un bloc plein ou un pilier : au plus `axis` ou `facing`, et `waterlogged`.
+    Plain,
+    Stairs,
+    Slab,
+    Leaves,
+    /// Herbe, mycélium, podzol : `snowy`.
+    Grassy,
+    /// Barrières, vitres et murets : leurs connexions (§7.0).
+    Connected,
+}
+
+/// Ce que le jeu dit d'un bloc : son id, son état par défaut et ce qu'il faut pour le juger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockInfo {
+    /// L'id du bloc, par exemple `minecraft:stone`. Pour un bloc de construction, c'est aussi celui de son
+    /// objet.
+    pub id: String,
+    /// Les propriétés de l'état, nom puis valeur, avec leurs valeurs par défaut quand le bloc est celui
+    /// que l'on va poser.
+    pub props: Vec<(String, String)>,
+    /// Sa forme de collision est-elle un cube plein ? Un fait fourni par le jeu.
+    pub full_cube: bool,
+    pub family: Family,
+    pub has_block_entity: bool,
+}
+
+impl BlockInfo {
+    /// La valeur d'une propriété, `None` si le bloc ne l'a pas.
+    pub fn prop(&self, key: &str) -> Option<&str> {
+        self.props.iter().find(|(k, _)| k == key).map(|(_, value)| value.as_str())
+    }
+}
+
+/// Les formes d'escalier que `stairs_shape` sait rendre.
+const STAIRS_SHAPES: [&str; 5] = ["straight", "inner_left", "inner_right", "outer_left", "outer_right"];
+
+/// La propriété `key` de valeur `value` est-elle dans la liste que le mod sait calculer (§7.0) ?
+fn property_allowed(family: Family, key: &str, value: &str) -> bool {
+    match key {
+        "axis" => matches!(value, "x" | "y" | "z"),
+        "facing" => matches!(value, "north" | "south" | "west" | "east"),
+        "half" => matches!(value, "top" | "bottom"),
+        "shape" => STAIRS_SHAPES.contains(&value),
+        "type" => matches!(value, "top" | "bottom" | "double"),
+        "waterlogged" | "persistent" | "snowy" => matches!(value, "true" | "false"),
+        "distance" => matches!(value, "1" | "2" | "3" | "4" | "5" | "6" | "7"),
+        "north" | "east" | "south" | "west" | "up" => {
+            CONNECTED_ENABLED
+                && family == Family::Connected
+                && matches!(value, "true" | "false" | "none" | "low" | "tall")
+        }
+        _ => false,
+    }
+}
+
+/// Un bloc de construction (§7.0) : sans entité de bloc, sans besoin de support, et dont chaque propriété
+/// d'état est dans la liste que le mod sait calculer. Un cube plein est exigé pour `Plain`, `Leaves` et
+/// `Grassy` : un bloc qui n'en est pas un (torche, plante, tapis) a besoin d'un support. Les escaliers et
+/// les dalles ne sont pas des cubes pleins, mais tiennent seuls. `Connected` suit `CONNECTED_ENABLED`.
+pub fn is_building_block(b: &BlockInfo) -> bool {
+    if b.has_block_entity {
+        return false;
+    }
+    let shape_ok = match b.family {
+        Family::Plain | Family::Leaves | Family::Grassy => b.full_cube,
+        Family::Stairs | Family::Slab => true,
+        Family::Connected => CONNECTED_ENABLED,
+    };
+    shape_ok && b.props.iter().all(|(key, value)| property_allowed(b.family, key, value))
+}
+
+/// Les propriétés à écrire pour le bloc `placed` posé contre `target` (§7.2), en plus de son état par
+/// défaut ; seules celles du bloc posé et de la liste permise sortent, rien d'autre n'est jamais copié.
+/// - `axis`, `facing`, `half` et `type` viennent de `target` quand il a la même propriété. Sinon elles se
+///   calculent comme une pose à la main : `axis` est celui de `face`, `facing` des escaliers est `look`, et
+///   celui d'un autre bloc (citrouille sculptée) est l'opposé de `look` : il regarde le joueur ;
+///   `half` et `type` valent « haut » contre une face du dessous, ou sur une face latérale quand le point
+///   visé est dans la moitié haute (`upper_hit`), sinon « bas ».
+/// - `waterlogged` : vrai si la case contenait une source d'eau, sauf pour une dalle double.
+/// - feuilles : `persistent=true`, `distance=1`. `snowy` : `snow_above`.
+/// - `shape` et les connexions ne sortent pas : elles dépendent des voisins (`stairs_shape`, tâche 11).
+///
+/// `look` est l'une des quatre faces horizontales.
+pub fn placed_props(
+    target: &BlockInfo,
+    placed: &BlockInfo,
+    face: Face,
+    look: Face,
+    upper_hit: bool,
+    water_source: bool,
+    snow_above: bool,
+) -> Vec<(String, String)> {
+    let half = if face == Face::Down || (face != Face::Up && upper_hit) { "top" } else { "bottom" };
+    let facing = if placed.family == Family::Stairs { look } else { look.opposite() };
+    let flag = |on: bool| if on { "true" } else { "false" };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (key, _) in &placed.props {
+        // La valeur de la cible, si elle a la propriété et qu'elle est de celles que le mod comprend.
+        let copied = target.prop(key).filter(|value| property_allowed(target.family, key, value));
+        let value = match key.as_str() {
+            "axis" => copied.unwrap_or(face.axis().name()),
+            "facing" => copied.unwrap_or(facing.name()),
+            "half" | "type" => copied.unwrap_or(half),
+            "waterlogged" => flag(water_source),
+            "persistent" => "true",
+            "distance" => "1",
+            "snowy" => flag(snow_above),
+            _ => continue,
+        };
+        out.push((key.clone(), value.to_string()));
+    }
+    // Une dalle double ne contient pas d'eau.
+    if out.iter().any(|(key, value)| key == "type" && value == "double") {
+        for (_, value) in out.iter_mut().filter(|(key, _)| key == "waterlogged") {
+            *value = "false".to_string();
+        }
+    }
+    out
+}
+
+/// La forme d'un escalier de sens `facing` et de moitié `half`, d'après ses voisins, comme
+/// `StairBlock.getStairsShape` de vanilla. Chaque voisin est un escalier (sens, moitié) ou `None` : `front`
+/// est la case dans le sens de `facing`, `back` la case derrière, `left` et `right` celles de côté, vues
+/// depuis l'arrière de l'escalier vers l'avant (gauche = sens inverse des aiguilles d'une montre).
+/// - Un escalier de la même moitié devant, sur l'autre axe, fait un coin extérieur, sauf si la case de
+///   l'autre côté de lui porte le même escalier que le nôtre.
+/// - Sinon, la même chose derrière fait un coin intérieur.
+/// - Sinon, droit.
+pub fn stairs_shape(
+    facing: Face,
+    half: &str,
+    front: Option<(Face, String)>,
+    back: Option<(Face, String)>,
+    left: Option<(Face, String)>,
+    right: Option<(Face, String)>,
+) -> &'static str {
+    let left_of = facing.counter_clockwise();
+    // Le sens d'un voisin de la même moitié et d'un autre axe : celui qui peut faire un coin.
+    let turning = |neighbour: &Option<(Face, String)>| match neighbour {
+        Some((dir, h)) if h == half && dir.axis() != facing.axis() => Some(*dir),
+        _ => None,
+    };
+    // La case de côté vers `dir` (un côté de l'escalier) porte-t-elle le même escalier que le nôtre ?
+    let blocked = |dir: Face| {
+        let cell = if dir == left_of { &left } else { &right };
+        matches!(cell, Some((f, h)) if *f == facing && h == half)
+    };
+    if let Some(dir) = turning(&front) {
+        if !blocked(dir.opposite()) {
+            return if dir == left_of { "outer_left" } else { "outer_right" };
+        }
+    }
+    if let Some(dir) = turning(&back) {
+        if !blocked(dir) {
+            return if dir == left_of { "inner_left" } else { "inner_right" };
+        }
+    }
+    "straight"
+}
+
+/// Le bloc à poser, l'objet qui le paie et ce que coûte une case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub block: String,
+    pub item: String,
+    pub cost: u32,
+}
+
+/// Les blocs d'herbe et assimilés (§7.1) : sans leur objet, la baguette pose de la terre.
+const GRASSY_BLOCKS: [&str; 3] = ["minecraft:grass_block", "minecraft:mycelium", "minecraft:podzol"];
+
+/// Quel bloc poser (§7.1). Rien si la cible n'est pas un bloc de construction : la baguette ne fait rien
+/// et le contour n'apparaît pas. Sinon :
+/// 1. le bloc de construction de la main gauche ;
+/// 2. de la terre, si la cible est de l'herbe, du mycélium ou du podzol et que le joueur n'a pas cet objet
+///    (`has_item`) ;
+/// 3. la cible elle-même, avec son objet (le même id : pour un bloc de construction, bloc et objet
+///    portent le même).
+///
+/// Le coût est de 1 objet par case, et de 2 pour une dalle posée sur une dalle double (§7.5).
+pub fn choose(target: &BlockInfo, offhand: Option<&BlockInfo>, has_item: &dyn Fn(&str) -> bool) -> Option<Choice> {
+    if !is_building_block(target) {
+        return None;
+    }
+    let (block, family) = match offhand {
+        Some(held) if is_building_block(held) => (held.id.as_str(), held.family),
+        _ if GRASSY_BLOCKS.contains(&target.id.as_str()) && !has_item(&target.id) => {
+            ("minecraft:dirt", Family::Plain)
+        }
+        _ => (target.id.as_str(), target.family),
+    };
+    let double = family == Family::Slab && target.prop("type") == Some("double");
+    Some(Choice { block: block.to_string(), item: block.to_string(), cost: if double { 2 } else { 1 } })
+}
+
+/// Combien de cases le joueur peut payer entièrement : `available` objets, `cost` par case, au plus
+/// `cells`. Une case à moitié payée n'est pas posée : 1 dalle pour une dalle double, c'est 0 case. C'est ce
+/// nombre qui limite le coup (`limit`), pour la pose comme pour l'aperçu.
+pub fn affordable(cost: u32, available: u32, cells: usize) -> usize {
+    if cost == 0 {
+        return cells;
+    }
+    cells.min((available / cost) as usize)
 }
