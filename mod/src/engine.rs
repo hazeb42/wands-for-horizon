@@ -617,3 +617,175 @@ pub fn breakable(b: &BlockInfo, ore: bool, hardness: f32, harvestable: bool) -> 
 pub fn self_drop_count(props: &[(String, String)]) -> u32 {
     if props.iter().any(|(key, value)| key == "type" && value == "double") { 2 } else { 1 }
 }
+
+// ---------------------------------------------------------------------------------------------
+// L'historique et le plan d'annulation (§9)
+// ---------------------------------------------------------------------------------------------
+
+/// Une case posée par un coup de baguette : de quoi savoir si elle contient encore le bloc, et ce qu'elle
+/// a coûté.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub pos: Pos,
+    /// Le bloc posé.
+    pub block: String,
+    /// L'orientation posée (§7.2) : `facing`, `half`, `type`, `axis`…
+    pub orient: Vec<(String, String)>,
+    /// L'objet payé pour cette case.
+    pub item: String,
+    /// Combien d'objets elle a coûté : 1, ou 2 pour une dalle posée sur une dalle double (§7.5).
+    pub cost: u32,
+    /// La source d'eau ou de lave que la case contenait avant la pose, à remettre (#49).
+    pub fluid: Option<String>,
+}
+
+/// Une case cassée par un coup de baguette : de quoi la remettre, et ce que la casse a rendu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Broken {
+    pub pos: Pos,
+    /// Le bloc cassé.
+    pub block: String,
+    /// L'orientation notée (§7.2), pour le remettre.
+    pub orient: Vec<(String, String)>,
+    /// L'objet que la casse a rendu.
+    pub item: String,
+    /// Combien : 1 objet du bloc, 2 pour une dalle double (`self_drop_count`).
+    pub given: u32,
+    /// Un minerai n'est jamais remis, et rien n'est repris pour lui (§9).
+    pub ore: bool,
+}
+
+/// Un coup de baguette, noté avec sa dimension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Place { dim: String, cells: Vec<Placed> },
+    Break { dim: String, cells: Vec<Broken> },
+}
+
+impl Action {
+    /// La dimension du coup.
+    pub fn dim(&self) -> &str {
+        match self {
+            Action::Place { dim, .. } | Action::Break { dim, .. } => dim,
+        }
+    }
+}
+
+/// Combien de coups un joueur peut annuler (§9).
+const HISTORY_SIZE: usize = 10;
+
+/// Les derniers coups d'un joueur, du plus ancien au plus récent. Il vit en mémoire sur le serveur : un
+/// nouveau joueur, une reconnexion ou un redémarrage le repart de zéro.
+#[derive(Debug, Default)]
+pub struct History {
+    actions: VecDeque<Action>,
+}
+
+impl History {
+    /// Note un coup. Au-delà de 10, le plus ancien est oublié.
+    pub fn push(&mut self, action: Action) {
+        if self.actions.len() == HISTORY_SIZE {
+            self.actions.pop_front();
+        }
+        self.actions.push_back(action);
+    }
+
+    /// Reprend le coup le plus récent, s'il est dans la dimension `dim`. S'il est dans une autre, rien n'est
+    /// rendu et il reste noté : U ne saute pas vers un coup plus ancien, et ne jette pas celui-là.
+    pub fn pop(&mut self, dim: &str) -> Option<Action> {
+        if self.actions.back()?.dim() != dim {
+            return None;
+        }
+        self.actions.pop_back()
+    }
+
+    /// Oublie tout.
+    pub fn clear(&mut self) {
+        self.actions.clear();
+    }
+}
+
+/// Ce que l'annulation lit du monde.
+pub trait UndoView {
+    /// La case de `p` contient-elle encore le bloc posé, avec le même type et la même orientation ? La
+    /// forme d'un escalier ou les connexions ont pu changer : ça ne compte pas (§9).
+    fn still_there(&self, p: &Placed) -> bool;
+    /// La case est-elle libre (§7.3) pour y remettre un bloc ?
+    fn free(&self, pos: Pos) -> bool;
+}
+
+/// Ce que l'annulation d'un coup change. Le serveur l'applique ; il peut retirer de `restore` les cases
+/// que l'inventaire ne paie pas (§9), et baisse alors `done` d'autant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UndoPlan {
+    /// Les cases à vider, avec la source de liquide à y remettre.
+    pub remove: Vec<(Pos, Option<String>)>,
+    /// Les objets à rendre, par objet. Vide en créatif.
+    pub refund: Vec<(String, u32)>,
+    /// Les cases à remettre : position, bloc et orientation.
+    pub restore: Vec<(Pos, String, Vec<(String, String)>)>,
+    /// Les objets à reprendre, par objet. Vide en créatif.
+    pub take: Vec<(String, u32)>,
+    /// Les cases annulées.
+    pub done: usize,
+    /// Les cases du coup, ignorées comprises.
+    pub total: usize,
+}
+
+/// Ajoute `count` à l'objet `item` de `list`, qui garde l'ordre de première apparition.
+fn add_count(list: &mut Vec<(String, u32)>, item: &str, count: u32) {
+    match list.iter_mut().find(|(known, _)| known == item) {
+        Some((_, sum)) => *sum += count,
+        None => list.push((item.to_string(), count)),
+    }
+}
+
+/// Le plan pour annuler `action` (§9), d'après ce que `view` voit du monde.
+/// - Une pose : chaque case qui contient encore le bloc posé est vidée, et son coût rendu. Une case
+///   modifiée depuis est ignorée, sans rien rendre.
+/// - Une casse : chaque case libre qui n'est pas un minerai reçoit son bloc, et ce que la casse avait
+///   rendu est repris. Un minerai n'est jamais remis ni repris : il compte dans `total`, pas dans `done`.
+/// - En créatif, rien n'est rendu ni repris.
+pub fn undo_plan(action: &Action, view: &dyn UndoView, creative: bool) -> UndoPlan {
+    let mut plan = UndoPlan {
+        remove: Vec::new(),
+        refund: Vec::new(),
+        restore: Vec::new(),
+        take: Vec::new(),
+        done: 0,
+        total: 0,
+    };
+    match action {
+        Action::Place { cells, .. } => {
+            plan.total = cells.len();
+            for cell in cells.iter().filter(|cell| view.still_there(cell)) {
+                plan.remove.push((cell.pos, cell.fluid.clone()));
+                if !creative {
+                    add_count(&mut plan.refund, &cell.item, cell.cost);
+                }
+            }
+            plan.done = plan.remove.len();
+        }
+        Action::Break { cells, .. } => {
+            plan.total = cells.len();
+            for cell in cells.iter().filter(|cell| !cell.ore && view.free(cell.pos)) {
+                plan.restore.push((cell.pos, cell.block.clone(), cell.orient.clone()));
+                if !creative {
+                    add_count(&mut plan.take, &cell.item, cell.given);
+                }
+            }
+            plan.done = plan.restore.len();
+        }
+    }
+    plan
+}
+
+/// Le message de la barre d'action (§9) : « Rien à annuler » sans plan ou sans case, « Annulé : N blocs »
+/// quand tout est annulé, « Annulé : D blocs sur T » quand des cases ont été ignorées.
+pub fn undo_message(plan: Option<&UndoPlan>) -> String {
+    match plan {
+        Some(plan) if plan.total > 0 && plan.done == plan.total => format!("Annulé : {} blocs", plan.done),
+        Some(plan) if plan.total > 0 => format!("Annulé : {} blocs sur {}", plan.done, plan.total),
+        _ => "Rien à annuler".to_string(),
+    }
+}
