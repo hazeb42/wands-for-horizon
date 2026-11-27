@@ -157,13 +157,19 @@ def wands_exist():
             [(s["item"], s["count"]) for s in found] == [(item, 1)] * 2,
             f"{tier} : attendu deux piles de 1, vu {found}",
         )
-        if durability is None:
-            check("max_damage" not in found[0], f"{tier} : l'incassable a une durabilité : {found[0]}")
-        else:
+        if durability is not None:
             check(found[0].get("max_damage") == durability, f"{tier} : max_damage {found[0].get('max_damage')} != {durability}")
             check(found[0].get("durability_left") == durability, f"{tier} : durability_left {found[0]}")
-        # L'usure s'enchante (Solidité, Raccommodage) sauf pour l'incassable.
+        # L'incassable n'a ni `max_damage` ni `enchantable` ; les autres les ont. Le prédicat d'objet de `execute`
+        # lit la présence du composant lui-même, ce que `inventory` ne montre pas.
         hold(item)
+        for component in ("minecraft:max_damage", "minecraft:enchantable"):
+            reply = say(f"execute if items entity @s weapon.mainhand *[{component}]")
+            check(
+                reply.startswith("Test passed") == (durability is not None),
+                f"{tier} : {component} devrait être {'présent' if durability is not None else 'absent'} : {reply}",
+            )
+        # L'usure s'enchante (Solidité, Raccommodage) sauf pour l'incassable.
         for enchantment in ("minecraft:unbreaking 3", "minecraft:mending 1"):
             reply = say(f"enchant @s {enchantment}")
             if durability is None:
@@ -173,10 +179,13 @@ def wands_exist():
     # Une baguette n'est pas un combustible : le Maj-clic sur un four la laisse dans l'inventaire.
     ctl("command", "clear")
     say("give @s builderswand:netherite_wand 1")
-    open_block("furnace")
-    ctl("click-slot", 0, "shift")
-    fuel = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 301)
-    ctl("close")
+    try:
+        open_block("furnace")
+        ctl("click-slot", 0, "shift")
+        fuel = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 301)
+    finally:
+        ctl("close")
+    ctl("wait", 2)
     check(fuel["item"] is None, f"la baguette en netherite est un combustible : {fuel}")
     check([s["item"] for s in stacks()] == ["builderswand:netherite_wand"], f"la baguette a quitté l'inventaire : {stacks()}")
     # Les quatre autres recettes existent.
@@ -184,29 +193,35 @@ def wands_exist():
         ctl("command", f"recipe take @s builderswand:{tier}_wand")
         reply = say(f"recipe give @s builderswand:{tier}_wand")
         check("Unlocked 1 recipe" in reply, f"recette {tier} : {reply}")
-    # La baguette en pierre se fabrique à l'établi : la pierre taillée en haut à droite, les bâtons en diagonale.
+    # La baguette en pierre se fabrique à l'établi : la pierre taillée en haut à droite (case 102), les bâtons au
+    # centre et en bas à gauche (104, 106), la poudre de redstone en bas à droite (108).
     ctl("command", "clear")
     ctl("command", "recipe take @s builderswand:stone_wand")
     say("give @s minecraft:cobblestone 1")
     say("give @s minecraft:stick 2")
+    say("give @s minecraft:redstone 1")
     try:
         slots = open_block("crafting_table")
         cobblestone = next(s["slot"] for s in slots if s["item"] == "minecraft:cobblestone")
         sticks = next(s["slot"] for s in slots if s["item"] == "minecraft:stick")
+        redstone = next(s["slot"] for s in slots if s["item"] == "minecraft:redstone")
         ctl("click-slot", cobblestone)
         ctl("click-slot", 102)
         ctl("click-slot", sticks)
         ctl("click-slot", 104, "right")
         ctl("click-slot", 106, "right")
+        ctl("click-slot", redstone)
+        ctl("click-slot", 108)
         result = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 200)
+        # La baguette, et non la lance vanilla dont la diagonale seule a le même motif.
         check(
             result["item"] == "builderswand:stone_wand",
-            f"le résultat de l'établi est {result['item']} (la recette vanilla stone_spear a le même motif et les "
-            f"mêmes ingrédients : la première qui convient gagne)",
+            f"le résultat de l'établi est {result['item']}, pas la baguette en pierre",
         )
         ctl("click-slot", 200, "shift")
     finally:
         ctl("close")
+    ctl("wait", 2)  # le client n'a l'inventaire qu'un tick ou deux après
     check(
         [s["item"] for s in stacks()] == ["builderswand:stone_wand"],
         f"la baguette fabriquée n'est pas dans l'inventaire : {stacks()}",

@@ -4,11 +4,12 @@
   "pattern": [
     "  X",
     " | ",
-    "|  "
+    "| R"
   ],
   "key": {
     "X": "#minecraft:stone_tool_materials",
-    "|": "minecraft:stick"
+    "|": "minecraft:stick",
+    "R": "minecraft:redstone"
   },
   "result": {
     "id": "builderswand:stone_wand",

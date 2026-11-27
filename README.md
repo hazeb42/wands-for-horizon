@@ -9,9 +9,9 @@ partir du comportement, sans code de l'original.
 enchantement, recettes, textures, noms) ; elles ne font encore rien au clic. Le reste vient avec les tâches suivantes du
 plan (`docs/superpowers/plans/2026-11-27-builderswand.md`).
 
-**Problème connu (à trancher) :** les recettes de pierre, de fer et de diamant ont exactement le motif et les ingrédients
-des lances vanilla (`stone_spear`, `iron_spear`, `diamond_spear`, motif `["  X", " # ", "#  "]`). À l'établi, c'est la
-lance qui sort : seules les baguettes en netherite et incassable se fabriquent. `wands_exist` échoue sur ce point.
+**Recette :** pour les cinq baguettes, `["  X", " | ", "| R"]` avec `|` = bâton et `R` = poudre de redstone ; `X` est le
+matériau de la baguette. La diagonale d'origine seule (sans la redstone) est celle des lances de vanilla 26.3, qui
+l'emportaient à l'établi : la redstone évite le conflit (décision du joueur).
 
 ## Fonctionnement
 
