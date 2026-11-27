@@ -175,6 +175,28 @@ fn limit_and_order() {
 }
 
 #[test]
+fn limit_is_exact_for_every_n() {
+    // Sur un sol de 9×9 sans verrou, `limit = n` rend exactement n cases, de 0 à 81, et c'est toujours le
+    // début de la liste complète : l'origine ne passe pas devant la limite, et un coup à 1 case en pose 1.
+    let grid = Grid::from_cells((0..9).flat_map(|x| (0..9).map(move |z| [x, 0, z])));
+    let full = layer(&grid, [4, 0, 4], Face::Up, Mode::NoLock, 81);
+    assert_eq!(full.len(), 81);
+    for n in 0..=81 {
+        let cells = layer(&grid, [4, 0, 4], Face::Up, Mode::NoLock, n);
+        assert_eq!(cells.len(), n, "limit = {n}");
+        assert_eq!(cells[..], full[..n], "limit = {n} : pas le début de l'ordre complet");
+    }
+    // Aussi sur un mode qui limite les axes, et sur un mur.
+    let wall = square(Face::East);
+    let full = layer(&wall, [0, 0, 0], Face::East, Mode::EastWestVertical, 4096);
+    assert_eq!(full.len(), 5);
+    for n in 0..=5 {
+        let cells = layer(&wall, [0, 0, 0], Face::East, Mode::EastWestVertical, n);
+        assert_eq!(cells[..], full[..n], "mur, limit = {n}");
+    }
+}
+
+#[test]
 fn unloaded_stops() {
     // Un sol de 10×10 dont les cases à partir de x = 3 ne sont pas chargées : la couche s'arrête à x < 3.
     let mut grid = Grid::from_cells((0..10).flat_map(|x| (0..10).map(move |z| [x, 0, z])));

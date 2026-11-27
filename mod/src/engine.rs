@@ -195,6 +195,10 @@ pub fn layer(view: &dyn LayerView, origin: Pos, face: Face, mode: Mode, limit: u
     seen.insert(origin);
     if enters(origin) {
         cells.push(origin);
+        // L'origine compte dans la limite : à 1, elle est la seule case.
+        if cells.len() >= limit {
+            return cells;
+        }
         queue.push_back(origin);
     }
     while let Some(cell) = queue.pop_front() {
