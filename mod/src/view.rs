@@ -1,8 +1,8 @@
-// Le monde tel que le moteur le voit (§6.2, §7.0, §7.3), lu par l'API du même côté que l'appel : le monde du
-// client pour l'aperçu, celui du serveur pour la pose. Et les piles qui paient une pose (§7.4).
+// Le monde tel que le moteur le voit (§6.2, §7.0, §7.3, §8.2), lu par l'API du même côté que l'appel : le monde du
+// client pour l'aperçu, celui du serveur pour la pose et la casse. Et les piles qui paient une pose (§7.4).
 
-use crate::engine::{BlockInfo, Family, LayerView, Placed, Pos, UndoView};
-use mod_api::{BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, ItemStack};
+use crate::engine::{self, BlockInfo, Family, LayerView, Placed, Pos, Tier, UndoView};
+use mod_api::{BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, Identifier, ItemStack};
 use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
 
 const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
@@ -29,7 +29,7 @@ fn intersects(a: &[f64; 6], b: &[f64; 6]) -> bool {
 }
 
 /// Les propriétés d'un état, nom puis valeur.
-fn props_of(host: &dyn Host, state: BlockState) -> Vec<(String, String)> {
+pub fn props_of(host: &dyn Host, state: BlockState) -> Vec<(String, String)> {
     let states = host.block_states();
     let definition = states.definition(state.block()).unwrap_or_default();
     definition
@@ -196,6 +196,95 @@ impl UndoView for WorldView<'_> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Les minerais et les blocs récoltables (§8.2, §8.3)
+// ---------------------------------------------------------------------------------------------
+
+/// Le bloc `block` est-il un minerai (§8.3) ? D'après ceux de ses tags qui comptent (`c:ores` et les `ORE_TAGS`)
+/// et son id.
+pub fn is_ore(host: &dyn Host, block: BlockKey) -> bool {
+    let tags: Vec<String> = std::iter::once("c:ores")
+        .chain(engine::ORE_TAGS.iter().copied())
+        .filter(|tag| host.block_in_tag(block, tag) == Some(true))
+        .map(str::to_string)
+        .collect();
+    engine::is_ore(&block.id(host), &tags)
+}
+
+/// L'API ne lit pas `requiresCorrectToolForDrops`. Comme dans Ultimine : dans vanilla, presque tous les blocs à
+/// miner à la pioche le demandent (pierres, minerais, obsidienne), et presque aucun autre.
+const NEEDS_TOOL_TAG: &str = "minecraft:mineable/pickaxe";
+
+/// Une règle du composant `minecraft:tool` : les blocs qu'elle vise (des ids ou des `#tags`), et ce qu'elle dit du
+/// butin.
+struct ToolRule {
+    blocks: Vec<String>,
+    correct_for_drops: Option<bool>,
+}
+
+/// Les règles de l'outil `item` (`minecraft:iron_pickaxe`), d'après son composant `minecraft:tool` par défaut.
+fn tool_rules(host: &dyn Host, item: &str) -> Vec<ToolRule> {
+    let Some(tool) = Identifier::parse(item)
+        .ok()
+        .and_then(|id| host.item_key(&id))
+        .and_then(|key| host.item_default_component(key, "minecraft:tool"))
+    else {
+        return Vec::new();
+    };
+    let Some(Tag::List(rules)) = tool.get("rules") else {
+        return Vec::new();
+    };
+    rules
+        .iter()
+        .map(|rule| {
+            let blocks = match rule.get("blocks") {
+                Some(Tag::String(one)) => vec![one.to_string_lossy()],
+                Some(Tag::List(many)) => many
+                    .iter()
+                    .filter_map(|block| match block {
+                        Tag::String(id) => Some(id.to_string_lossy()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let correct_for_drops = match rule.get("correct_for_drops") {
+                Some(Tag::Byte(b)) => Some(*b != 0),
+                _ => None,
+            };
+            ToolRule { blocks, correct_for_drops }
+        })
+        .collect()
+}
+
+/// `Tool.isCorrectForDrops` de vanilla : la première règle qui vise le bloc et qui dit quelque chose du butin
+/// décide ; sans elle, l'outil n'est pas le bon.
+fn correct_for_drops(rules: &[ToolRule], targets: &dyn Fn(&str) -> bool) -> bool {
+    rules
+        .iter()
+        .find_map(|rule| {
+            let decides = rule.correct_for_drops?;
+            rule.blocks.iter().any(|b| targets(b)).then_some(decides)
+        })
+        .unwrap_or(false)
+}
+
+/// Le bloc `block` est-il récoltable par une baguette du matériau `tier` (§8.2) ? Oui s'il ne demande pas d'outil,
+/// ou si l'un des quatre outils vanilla de ce matériau (`vanilla_tools`) est le bon pour lui : la règle du bon
+/// outil d'Ultimine.
+pub fn harvestable(host: &dyn Host, block: BlockKey, tier: Tier) -> bool {
+    let in_tag = |tag: &str| host.block_in_tag(block, tag) == Some(true);
+    if !in_tag(NEEDS_TOOL_TAG) {
+        return true;
+    }
+    let id = block.id(host);
+    let targets = |b: &str| match b.strip_prefix('#') {
+        Some(tag) => in_tag(tag),
+        None => b == id,
+    };
+    engine::vanilla_tools(tier).into_iter().any(|tool| correct_for_drops(&tool_rules(host, tool), &targets))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Les piles qui paient une pose (§7.4)
 // ---------------------------------------------------------------------------------------------
 
@@ -203,7 +292,7 @@ impl UndoView for WorldView<'_> {
 const BUNDLE_CONTENTS: &str = "minecraft:bundle_contents";
 const CONTAINER: &str = "minecraft:container";
 /// La case de la main gauche dans `PlayerRef::inventory_slots`.
-const OFFHAND_SLOT: u32 = 40;
+pub const OFFHAND_SLOT: u32 = 40;
 
 /// Où se trouve une pile dans une case de l'inventaire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

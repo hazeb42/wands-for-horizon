@@ -515,6 +515,199 @@ def torch_target_refused():
     no_panic()
 
 
+# --- Casse au clic gauche (§8) ----------------------------------------------------------------
+# La même arène : le joueur en (20.5, 201, 10.5), le sol de pierre de l'arène en y = 200 (41 × 41), et les blocs à
+# casser posés dessus, en y = 201.
+
+STONE_BREAK = "minecraft:block.stone.break"
+ARENA_FLOOR = {"stone": 41 * 41}
+
+
+def wand_attack(x: int, y: int, z: int, face: str) -> None:
+    """Vise une face du bloc et fait un clic gauche, comme un joueur."""
+    ctl("wait", 3)  # le client doit avoir reçu les blocs posés juste avant pour les viser
+    ctl("look-at", "block", x, y, z, face)
+    ctl("mouse", "left", "click")
+    ctl("wait", 4)
+
+
+def hold_attack(x: int, y: int, z: int, face: str, ticks: int) -> dict:
+    """Vise une face du bloc et maintient le bouton gauche `ticks` ticks. Rend l'état du client juste avant de
+    relâcher : son minage (`mining` : `{pos, progress, ticks}`, `None` sans minage) et le bloc visé (`looking_at`)."""
+    ctl("wait", 3)
+    ctl("look-at", "block", x, y, z, face)
+    ctl("mouse", "left", "down")
+    try:
+        ctl("wait", ticks)
+        state = ctl_json("state")
+    finally:
+        ctl("mouse", "left", "up")
+    ctl("wait", 4)
+    return state
+
+
+def ground_items() -> list[dict]:
+    """Les objets au sol près du joueur : `{item, count, pos}`."""
+    found = ctl_json("entities", 16, "item")["entities"]
+    return [{**entity["item"], "pos": entity["pos"]} for entity in found]
+
+
+def experience() -> int:
+    """L'XP du joueur, plus celle des orbes qui ne l'ont pas encore rejoint."""
+    total = ctl_json("state")["player"]["xp"]["total"]
+    orbs = ctl_json("entities", 16, "experience_orb")["entities"]
+    return total + sum(orb.get("value", 0) for orb in orbs)
+
+
+@scenario
+def break_stone():
+    """Baguette en pierre, sol de pierre 5×5 : un clic gauche sur le dessus casse d'un coup 9 cases, dont le bloc
+    visé, rend 9 pierres dans l'inventaire, use la baguette de 9 et ne joue qu'un son de casse (§8.1, §8.3)."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    floor_5x5()
+    before = heard(STONE_BREAK)
+    wand_attack(20, 201, 14, "up")
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 16}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
+    check(ctl_json("block", 20, 201, 14)["state"] == "minecraft:air", "le bloc visé n'est pas cassé")
+    check(count(0, 200, 0, 40, 200, 40) == ARENA_FLOOR, "le sol de l'arène a été cassé")
+    check(item_count("minecraft:stone") == 9, f"pierres reçues : {item_count('minecraft:stone')} au lieu de 9")
+    check(held().get("durability_left") == 122, f"durabilité : {held()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    sounds = heard(STONE_BREAK) - before
+    check(sounds == 1, f"{sounds} sons de casse au lieu d'un")
+    no_panic()
+
+
+@scenario
+def break_glass_keeps_glass():
+    """Un mur de verre 5×5, baguette en fer : les 25 cases cassées rendent 25 blocs de verre, pas rien (§8.3)."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    ctl("fill", 18, 201, 13, 22, 205, 13, "glass")
+    wand_attack(20, 203, 13, "north")
+    check(count(18, 201, 13, 22, 205, 13) == {}, f"mur après la casse : {count(18, 201, 13, 22, 205, 13)}")
+    check(item_count("minecraft:glass") == 25, f"verre reçu : {item_count('minecraft:glass')} au lieu de 25")
+    check(held().get("durability_left") == 225, f"durabilité : {held()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+@scenario
+def break_tier_refused():
+    """De l'obsidienne et une baguette en fer, qui ne la récolte pas (§8.2) : le clic gauche maintenu 1 s mine à la
+    main, lentement, et aucune case n'est vide."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    ctl("fill", 18, 201, 12, 22, 201, 16, "obsidian")
+    mining = hold_attack(20, 201, 14, "up", 20)["mining"]
+    check(mining is not None and mining["progress"] > 0, f"pas de minage à la main : {mining}")
+    check(count(18, 201, 12, 22, 201, 16) == {"obsidian": 25}, f"sol : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:obsidian") == 0, "de l'obsidienne dans l'inventaire")
+    check(held().get("durability_left") == 250, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def break_ore_loot():
+    """3 minerais de diamant et une baguette en diamant : le butin d'une pioche en diamant sans enchantement, soit
+    3 diamants (sans Fortune) dans l'inventaire et de l'XP, et aucun bloc de minerai (§8.3)."""
+    reset_arena("survival")
+    hold("builderswand:diamond_wand")
+    ctl("fill", 19, 201, 14, 21, 201, 14, "diamond_ore")
+    before = experience()
+    wand_attack(20, 201, 14, "up")
+    ctl("wait", 20)  # les orbes rejoignent le joueur
+    check(count(10, 201, 5, 30, 210, 25) == {}, f"blocs restants : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:diamond") == 3, f"diamants reçus : {item_count('minecraft:diamond')} au lieu de 3")
+    check(item_count("minecraft:diamond_ore") == 0, "un bloc de minerai dans l'inventaire")
+    check(experience() > before, "aucune XP")
+    check(held().get("durability_left") == 1558, f"durabilité : {held()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+@scenario
+def break_chest_refused():
+    """Un coffre plein n'est jamais cassé par la baguette (§3, §8.1) : le clic gauche maintenu 1 s le mine à la main,
+    sans le casser, et son contenu reste dedans."""
+    reset_arena("survival")
+    hold("builderswand:netherite_wand")
+    ctl("setblock", 20, 201, 12, "chest")
+    ctl("container", 20, 201, 12, "diamond", 5)
+    mining = hold_attack(20, 201, 12, "up", 20)["mining"]
+    check(mining is not None and mining["progress"] > 0, f"pas de minage à la main : {mining}")
+    check(count(10, 201, 5, 30, 210, 25) == {"chest": 1}, f"blocs : {count(10, 201, 5, 30, 210, 25)}")
+    inside = [slot for slot in ctl_json("container", 20, 201, 12)["slots"] if slot]
+    check(inside == [{"count": 5, "item": "minecraft:diamond"}], f"contenu du coffre : {inside}")
+    check(item_count("minecraft:chest") == 0 and item_count("minecraft:diamond") == 0, f"inventaire : {stacks()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
+@scenario
+def break_hold_no_repeat():
+    """Deux murs de pierre 5×5 l'un derrière l'autre (z = 13 et 14) : le bouton gauche maintenu 2 s sur le premier
+    n'en casse qu'une couche. Le viseur passe alors sur le second, que la baguette casserait, mais l'appui maintenu
+    ne recommence pas et ne mine pas (§8.1) ; un nouveau clic, lui, le casse."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    ctl("fill", 18, 201, 13, 22, 205, 14, "stone")
+    state = hold_attack(20, 203, 13, "north", 40)
+    check(count(18, 201, 13, 22, 205, 13) == {"stone": 16}, f"premier mur : {count(18, 201, 13, 22, 205, 13)}")
+    check(count(18, 201, 14, 22, 205, 14) == {"stone": 25}, f"second mur : {count(18, 201, 14, 22, 205, 14)}")
+    aimed = (state["looking_at"].get("block") or {}).get("pos")
+    check(aimed == [20, 203, 14], f"le viseur n'est pas sur le second mur : {aimed}")
+    check(item_count("minecraft:stone") == 9, f"pierres reçues : {item_count('minecraft:stone')} au lieu de 9")
+    check(held().get("durability_left") == 122, f"durabilité : {held()}")
+    mining = state["mining"]
+    check(mining is None or mining["progress"] == 0, f"barre de progression : {mining}")
+    ctl("mouse", "left", "click")
+    ctl("wait", 4)
+    check(count(18, 201, 14, 22, 205, 14) == {"stone": 16}, f"second mur après un clic : {count(18, 201, 14, 22, 205, 14)}")
+    no_panic()
+
+
+@scenario
+def break_full_inventory():
+    """Inventaire plein, sauf 4 places dans une pile de pierre : 4 des 9 pierres complètent la pile, les 5 autres
+    tombent aux pieds du joueur (§8.3)."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    give("minecraft:stone", 60)
+    give("minecraft:dirt", 34 * 64)
+    check(len(stacks()) == 36, f"l'inventaire n'est pas plein : {len(stacks())} piles")
+    floor_5x5()
+    wand_attack(20, 201, 14, "up")
+    ctl("wait", 20)  # le surplus touche le sol
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 16}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:stone") == 64, f"pierres dans l'inventaire : {item_count('minecraft:stone')}")
+    found = ground_items()
+    check(sum(i["count"] for i in found if i["item"] == "minecraft:stone") == 5 and len(found) >= 1, f"au sol : {found}")
+    feet = ctl_json("state")["player"]["position"]
+    for item in found:
+        far = ((item["pos"][0] - feet[0]) ** 2 + (item["pos"][2] - feet[2]) ** 2) ** 0.5
+        check(far < 1.0 and abs(item["pos"][1] - feet[1]) < 1.0, f"pas aux pieds du joueur ({feet}) : {item}")
+    no_panic()
+
+
+@scenario
+def break_creative():
+    """En créatif, la baguette casse la même couche, sans rien donner ni s'user, avec un seul son de casse (§8.1)."""
+    reset_arena("creative")
+    hold("builderswand:stone_wand")
+    floor_5x5()
+    before = heard(STONE_BREAK)
+    wand_attack(20, 201, 14, "up")
+    sounds = heard(STONE_BREAK) - before
+    check(sounds == 1, f"{sounds} sons de casse au lieu d'un")
+    check(count(18, 201, 12, 22, 201, 16) == {"stone": 16}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
+    check(item_count("minecraft:stone") == 0, f"pierres reçues : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 131, f"durabilité : {held()}")
+    check(ground_items() == [], f"objets au sol : {ground_items()}")
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0

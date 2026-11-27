@@ -5,7 +5,8 @@
 //! - `engine.rs` : les couches, les modes, le paiement et l'annulation, sans rien du jeu
 //!   (tests/engine).
 //! - `view.rs` : le monde tel que le moteur le voit, côté client et côté serveur, et les piles qui paient.
-//! - `server.rs` : le mode et l'historique de chaque joueur, et la pose au clic droit.
+//! - `server.rs` : le mode et l'historique de chaque joueur, la pose au clic droit et la casse au clic gauche.
+//! - `client.rs` : ce que la baguette fera du bloc visé, vu du client.
 
 /// Un diagnostic sur la sortie d'erreur du jeu. Le SDK ne passe pas de journal aux mods, et le
 /// `log` de crates.io serait une autre copie du crate, sans logger branché.
@@ -13,12 +14,15 @@ macro_rules! diag {
     ($($arg:tt)*) => { eprintln!("builderswand: {}", format_args!($($arg)*)) };
 }
 
+mod client;
 mod engine;
 mod server;
 mod view;
 
 use engine::Face;
-use mod_api::{self, Hand, Hooks, HostSide, InteractionResult, ItemPart, Registrar, RegistrationContext, UseOnEvent};
+use mod_api::{self, ClientHost, Flow, Hand, Hooks, HostSide, InteractionAttempt, InteractionKey};
+use mod_api::{InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart, LeftClickBlockEvent, Registrar};
+use mod_api::{RegistrationContext, ServerHost, UseOnEvent};
 
 /// Les cinq baguettes (§4).
 const WANDS: [&str; 5] = [
@@ -40,6 +44,36 @@ impl Hooks for BuilderWand {
             let item = r.item_key(id);
             r.item_part(item, Wand);
         }
+    }
+
+    /// Clic gauche sur un bloc : la baguette en main principale casse la couche d'un coup, et le clic s'arrête là,
+    /// sans minage ni casse créative. Sinon il continue : le minage à la main (§8.1).
+    fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
+        let Some(player) = host.players().acting_player() else {
+            return Flow::Continue;
+        };
+        let Some(face) = Face::from_normal(event.face) else {
+            return Flow::Continue;
+        };
+        if server::on_left_click(host, player, event.pos, face) { Flow::Cancel } else { Flow::Continue }
+    }
+
+    /// Le bouton d'attaque, côté client. Quand la baguette casse le bloc visé, la pression passe une fois (le serveur
+    /// casse la couche) et l'appui maintenu est annulé, sans balancer le bras : ni barre de progression, ni
+    /// répétition. Sinon rien n'est annulé : c'est le minage à la main (§8.1).
+    fn interaction_key_mapping_triggered(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut InteractionKeyMappingTriggeredEvent,
+    ) -> Flow {
+        if event.key == InteractionKey::Attack
+            && event.attempt == InteractionAttempt::Held
+            && client::wand_breaks_here(&*host)
+        {
+            event.swing_hand = false;
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
 }
 
