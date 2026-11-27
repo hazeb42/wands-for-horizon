@@ -1,11 +1,11 @@
-// Le moteur de Builder's Wand : les couches, les modes, le paiement et l'annulation. Il n'importe
-// rien du jeu, pour se tester seul (tests/engine).
+// Le moteur de Builder's Wand : les couches, les modes, le paiement, l'annulation et l'aperçu. Il
+// n'importe rien du jeu, pour se tester seul (tests/engine).
 
 // Le code du jeu n'utilise pas encore ces éléments : les tâches suivantes les branchent. À retirer
 // quand tout est utilisé.
 #![allow(dead_code)]
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Une case du monde : x, y, z.
 pub type Pos = [i32; 3];
@@ -166,6 +166,12 @@ impl Mode {
     /// Le mode précédent, en boucle : avant Nord-Sud, Sans verrou.
     pub fn prev(self) -> Mode {
         Mode::ALL[(usize::from(self.code()) + Mode::ALL.len() - 1) % Mode::ALL.len()]
+    }
+
+    /// Le mode après `notches` crans de molette (§5) : vers le bas (négatif), `next` à chaque cran ; vers le haut,
+    /// `prev`.
+    pub fn scroll(self, notches: i32) -> Mode {
+        (0..notches.unsigned_abs()).fold(self, |mode, _| if notches > 0 { mode.prev() } else { mode.next() })
     }
 
     /// Le nom français de §6.3.
@@ -805,4 +811,162 @@ pub fn undo_message(plan: Option<&UndoPlan>) -> String {
         Some(plan) if plan.total > 0 => format!("Annulé : {} blocs sur {}", plan.done, plan.total),
         _ => "Rien à annuler".to_string(),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// L'aperçu : le texte sous le viseur, l'infobulle, la molette et les contours (§5, §10)
+// ---------------------------------------------------------------------------------------------
+
+/// Le texte sous le viseur, baguette en main principale (§10). `place` et `brk` comptent les cases que le clic
+/// droit poserait et que le clic gauche casserait ; `missing` est le nom du bloc à poser quand le joueur n'en a
+/// aucun.
+/// - « Baguette usée » à 1 de durabilité (`worn`), quoi que vise le joueur ;
+/// - `<Mode> · rien sur cette face` quand le mode n'a aucun axe dans le plan visé : `place` et `brk` à `None` ;
+/// - `<Mode> · pose 0 (pas de <bloc>)` quand il manque les objets ;
+/// - `<Mode> · pose N · casse M`, sans la partie qui vaut 0 ;
+/// - le nom du mode seul quand rien de valide n'est visé : aucune case d'un côté ni de l'autre.
+pub fn hud_label(mode: Mode, place: Option<usize>, brk: Option<usize>, missing: Option<&str>, worn: bool) -> String {
+    let name = mode.name_fr();
+    if worn {
+        return "Baguette usée".to_string();
+    }
+    if place.is_none() && brk.is_none() {
+        return format!("{name} · rien sur cette face");
+    }
+    if let Some(block) = missing {
+        return format!("{name} · pose 0 (pas de {block})");
+    }
+    let mut label = name.to_string();
+    if let Some(n) = place.filter(|&n| n > 0) {
+        label += &format!(" · pose {n}");
+    }
+    if let Some(n) = brk.filter(|&n| n > 0) {
+        label += &format!(" · casse {n}");
+    }
+    label
+}
+
+/// La ligne du mode dans l'infobulle d'une baguette (§10).
+pub fn mode_line(mode: Mode) -> String {
+    format!("Mode : {}", mode.name_fr())
+}
+
+/// La ligne des commandes dans l'infobulle d'une baguette (§10), avec le nom des touches assignées au mode et à
+/// l'annulation.
+pub fn commands_line(mode_key: &str, undo_key: &str) -> String {
+    format!("Clic droit : poser · Clic gauche : casser · {mode_key} : mode · {undo_key} : annuler")
+}
+
+/// Le nom d'une touche d'après son id, quand la langue du jeu n'en a pas : ce qui suit `key.keyboard.` ou
+/// `key.mouse.`, en majuscules (`key.keyboard.m` : « M »).
+pub fn key_short_name(key: &str) -> String {
+    key.strip_prefix("key.keyboard.").or_else(|| key.strip_prefix("key.mouse.")).unwrap_or(key).to_uppercase()
+}
+
+/// Les crans de molette, additionnés comme dans Ultimine : un pavé tactile en envoie des fractions, et chaque
+/// événement ne doit pas changer de mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wheel {
+    sum: f64,
+}
+
+impl Wheel {
+    pub const fn new() -> Wheel {
+        Wheel { sum: 0.0 }
+    }
+
+    /// Les crans entiers atteints, dans le sens de `steps` (positif vers le haut). Changer de sens oublie le reste.
+    pub fn push(&mut self, steps: f64) -> i32 {
+        if self.sum * steps < 0.0 {
+            self.sum = 0.0;
+        }
+        self.sum += steps;
+        let whole = self.sum.trunc();
+        self.sum -= whole;
+        whole as i32
+    }
+}
+
+/// Un segment entre deux coins de cases, sur un axe, le plus petit en premier. Ceux de `silhouette` font une case
+/// de long ; `merge_edges` les met bout à bout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Edge(pub Pos, pub Pos);
+
+/// Les arêtes du contour d'un ensemble de cases, triées. Une arête reste si 1 ou 3 cases la touchent, ou 2 cases
+/// en diagonale ; sinon elle est à l'intérieur d'une surface ou du volume.
+pub fn silhouette(cells: &[Pos]) -> Vec<Edge> {
+    let unique: HashSet<Pos> = cells.iter().copied().collect();
+    // Par arête : combien de cases la touchent, et les deux premières. Sans allocation par arête : 4096 cases en
+    // donnent près de 50 000.
+    let mut touching: HashMap<Edge, (u8, Pos, Pos)> = HashMap::with_capacity(unique.len() * 4);
+    for &cell in &unique {
+        for edge in cell_edges(cell) {
+            let (count, _, second) = touching.entry(edge).or_insert((0, cell, cell));
+            if *count == 1 {
+                *second = cell;
+            }
+            *count += 1;
+        }
+    }
+    let mut edges: Vec<Edge> = touching
+        .into_iter()
+        .filter(|(edge, (count, a, b))| match count {
+            1 | 3 => true,
+            // Deux cases : en diagonale si elles diffèrent sur les deux axes que l'arête ne suit pas.
+            2 => (0..3).all(|axis| edge.0[axis] != edge.1[axis] || a[axis] != b[axis]),
+            _ => false,
+        })
+        .map(|(edge, _)| edge)
+        .collect();
+    edges.sort_unstable();
+    edges
+}
+
+/// Les arêtes `edges`, triées comme `silhouette` les rend, avec celles qui se suivent sur une même droite mises bout à
+/// bout : le même dessin, en beaucoup moins de lignes à passer au jeu à chaque image (le tour d'un sol 16×16 tient
+/// en 4 segments au lieu de 64).
+pub fn merge_edges(edges: &[Edge]) -> Vec<Edge> {
+    // L'axe d'une arête, et ses deux autres coordonnées : les arêtes d'une même droite ont la même clé.
+    let line = |Edge(a, b): &Edge| {
+        let axis = (0..3).find(|&axis| a[axis] != b[axis]).unwrap_or(0);
+        let mut fixed = *a;
+        fixed[axis] = 0;
+        (axis, fixed)
+    };
+    let mut sorted = edges.to_vec();
+    sorted.sort_by_key(|edge| (line(edge), edge.0));
+    let mut merged: Vec<Edge> = Vec::new();
+    for edge in sorted {
+        if let Some(last) = merged.last_mut()
+            && line(last) == line(&edge)
+            && last.1 == edge.0
+        {
+            last.1 = edge.1;
+            continue;
+        }
+        merged.push(edge);
+    }
+    merged.sort();
+    merged
+}
+
+/// Les 12 arêtes d'une case.
+fn cell_edges(cell: Pos) -> [Edge; 12] {
+    let mut edges = [Edge(cell, cell); 12];
+    let mut i = 0;
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for du in 0..=1 {
+            for dv in 0..=1 {
+                let mut start = cell;
+                start[u] += du;
+                start[v] += dv;
+                let mut end = start;
+                end[axis] += 1;
+                edges[i] = Edge(start, end);
+                i += 1;
+            }
+        }
+    }
+    edges
 }

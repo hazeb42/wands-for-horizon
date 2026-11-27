@@ -7,11 +7,14 @@
 //! - `view.rs` : le monde tel que le moteur le voit, côté client et côté serveur, et les piles qui paient.
 //! - `server.rs` : le mode et l'historique de chaque joueur, la pose au clic droit, la casse au clic gauche et
 //!   l'annulation.
-//! - `client.rs` : les touches, l'appui sur U, et ce que la baguette fera du bloc visé, vu du client.
+//! - `client.rs` : les touches, le mode, l'appui sur U, l'aperçu (contours et texte sous le viseur), l'infobulle,
+//!   et ce que la baguette fera du bloc visé, vu du client.
 //! - `net.rs` : les deux messages du client au serveur, le mode et l'annulation.
 
 /// Un diagnostic sur la sortie d'erreur du jeu. Le SDK ne passe pas de journal aux mods, et le
-/// `log` de crates.io serait une autre copie du crate, sans logger branché.
+/// `log` de crates.io serait une autre copie du crate, sans logger branché. Dans le `.hmod`
+/// (wasm32-unknown-unknown), la sortie d'erreur ne va nulle part : le message n'apparaît que dans un
+/// build natif. Le SDK n'envoie au jeu que le texte d'une panique, par une fonction qui n'est pas publique.
 macro_rules! diag {
     ($($arg:tt)*) => { eprintln!("builderswand: {}", format_args!($($arg)*)) };
 }
@@ -23,9 +26,10 @@ mod server;
 mod view;
 
 use engine::Face;
-use mod_api::{self, ClientHost, ClientTickPostEvent, Flow, Hand, Hooks, HostSide, InteractionAttempt, InteractionKey};
-use mod_api::{InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart, LeftClickBlockEvent};
-use mod_api::{PlayerLoggedOutEvent, Registrar, RegistrationContext, ServerHost, UseOnEvent};
+use mod_api::{self, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, Flow, Hand, Hooks, HostSide};
+use mod_api::{InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart};
+use mod_api::{LeftClickBlockEvent, MouseScrollingEvent, PlayerLoggedOutEvent, Registrar, RegistrationContext};
+use mod_api::{RenderGuiPostEvent, RenderLevelStage, RenderLevelStageEvent, ServerHost, TooltipEvent, UseOnEvent};
 
 /// Les cinq baguettes (§4).
 const WANDS: [&str; 5] = [
@@ -52,9 +56,31 @@ impl Hooks for BuilderWand {
         net::register(r);
     }
 
-    /// Les touches, à chaque tick du client.
+    /// Les touches, l'envoi du mode et l'aperçu, à chaque tick du client.
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
         client::tick(host);
+    }
+
+    /// La molette change de mode, `²` enfoncée et une baguette en main, à la place de la barre d'objets (§5).
+    fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+        client::wheel(host, event.scroll[1])
+    }
+
+    /// Le texte sous le viseur (§10).
+    fn render_gui_post(&self, _host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
+        client::hud(&mut *event.draw);
+    }
+
+    /// Les contours de l'aperçu, après l'eau et le verre pour rester visibles à travers (§10).
+    fn render_level_stage(&self, _host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
+        if event.stage == RenderLevelStage::AfterTranslucentBlocks {
+            client::outline(&mut *event.draw, event.view.camera);
+        }
+    }
+
+    /// Le monde du client se ferme, ou change de dimension : le mode repartira au serveur.
+    fn client_level_unload(&self, _host: &mut dyn ClientHost, _event: &mut ClientLevelUnloadEvent<'_>) {
+        client::reset();
     }
 
     /// Un joueur quitte le jeu : son historique d'annulation est oublié (§9).
@@ -113,8 +139,13 @@ impl ItemPart for Wand {
             }
             HostSide::Client(host) => {
                 let player = host.player(event.player)?;
-                server::predict(&*host, player, event.stack, event.pos, face)
+                server::predict(&*host, player, event.stack, event.pos, face, client::mode())
             }
         })
+    }
+
+    /// L'infobulle d'une baguette : le mode du joueur et les commandes (§10).
+    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+        client::tooltip(host, event.lines);
     }
 }

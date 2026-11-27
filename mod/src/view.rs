@@ -4,6 +4,8 @@
 use crate::engine::{self, BlockInfo, Family, LayerView, Placed, Pos, Tier, UndoView};
 use mod_api::{BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, Identifier, ItemStack};
 use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
 /// Les seules entités qui n'empêchent pas une pose : les objets au sol et les orbes d'XP (§7.3).
@@ -88,6 +90,23 @@ pub struct WorldView<'h> {
     border: Option<[f64; 4]>,
     /// Les boîtes des cadres et des tableaux du niveau. Le client ne les lit pas (`all_entities` est du serveur).
     hanging: Vec<[f64; 6]>,
+    /// Ce que ce calcul a déjà lu du jeu, pour ne pas le redemander à chaque case : les chunks chargés, ce que chaque
+    /// bloc permet à une pose, et les entités qui gênent une pose, par section de 16 × 16 × 16 (`entities_in`
+    /// parcourt toutes les entités du niveau à chaque appel). Une vue sert à un seul calcul, avant que le coup ne
+    /// change le monde.
+    chunks: RefCell<HashMap<(i32, i32), bool>>,
+    blocks: RefCell<HashMap<BlockKey, Replace>>,
+    sections: RefCell<HashMap<Pos, Option<Vec<[f64; 6]>>>>,
+}
+
+/// Ce qu'un bloc permet à une pose dans sa case (§7.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    /// De l'air, ou un bloc du tag `minecraft:replaceable`.
+    Yes,
+    /// La neige : remplaçable à une seule épaisseur.
+    Snow,
+    No,
 }
 
 impl<'h> WorldView<'h> {
@@ -111,6 +130,9 @@ impl<'h> WorldView<'h> {
             heights: (min_y, min_y + height),
             border: level.world_border(host),
             hanging,
+            chunks: RefCell::default(),
+            blocks: RefCell::default(),
+            sections: RefCell::default(),
         })
     }
 
@@ -124,7 +146,52 @@ impl<'h> WorldView<'h> {
     }
 
     fn loaded(&self, pos: Pos) -> bool {
-        (self.heights.0..self.heights.1).contains(&pos[1]) && self.level.is_loaded(self.host, pos)
+        (self.heights.0..self.heights.1).contains(&pos[1]) && self.chunk_loaded(pos)
+    }
+
+    /// Le chunk de `pos`, qui est dans la hauteur du monde, est-il chargé ?
+    fn chunk_loaded(&self, pos: Pos) -> bool {
+        let chunk = (pos[0].div_euclid(16), pos[2].div_euclid(16));
+        *self.chunks.borrow_mut().entry(chunk).or_insert_with(|| self.level.is_loaded(self.host, pos))
+    }
+
+    /// Ce que le bloc `block` permet à une pose dans sa case.
+    fn replace(&self, block: BlockKey) -> Replace {
+        let host = self.host;
+        *self.blocks.borrow_mut().entry(block).or_insert_with(|| {
+            let id = block.id(host);
+            let replaceable =
+                AIRS.contains(&id.as_str()) || host.block_in_tag(block, "minecraft:replaceable") == Some(true);
+            match (replaceable, id == "minecraft:snow") {
+                (false, _) => Replace::No,
+                (true, true) => Replace::Snow,
+                (true, false) => Replace::Yes,
+            }
+        })
+    }
+
+    /// Une entité autre qu'un objet au sol ou une orbe occupe-t-elle la case `cell` (§7.3) ? `None` quand le jeu ne dit
+    /// pas les entités de sa section. Une entité sans boîte compte comme occupant toute sa section.
+    fn occupied(&self, pos: Pos, cell: &[f64; 6]) -> Option<bool> {
+        let host = self.host;
+        let section = pos.map(|v| v.div_euclid(16));
+        let mut sections = self.sections.borrow_mut();
+        let boxes = sections.entry(section).or_insert_with(|| {
+            let min = section.map(|v| f64::from(v * 16));
+            let max = min.map(|v| v + 16.0);
+            let whole = [min[0], min[1], min[2], max[0], max[1], max[2]];
+            let entities = self.level.entities_in(host, min, max)?;
+            Some(
+                entities
+                    .into_iter()
+                    .filter(|entity| !entity.kind(host).is_some_and(|kind| LOOSE.contains(&kind.id(host).as_str())))
+                    .map(|entity| {
+                        entity.bounding_box(host).map_or(whole, |[a, b]| [a[0], a[1], a[2], b[0], b[1], b[2]])
+                    })
+                    .collect(),
+            )
+        });
+        boxes.as_ref().map(|boxes| boxes.iter().any(|entity| intersects(entity, cell)))
     }
 
     /// Le coin nord-ouest de la case est-il dans la bordure, comme `WorldBorder.isWithinBounds(BlockPos)` ?
@@ -153,27 +220,23 @@ impl LayerView for WorldView<'_> {
         if !self.builder || !(self.heights.0..self.heights.1).contains(&pos[1]) || !self.inside_border(pos) {
             return Some(false);
         }
-        if !self.level.is_loaded(host, pos) {
+        if !self.chunk_loaded(pos) {
             return None;
         }
         let state = self.level.block_state(host, pos)?;
-        let block = state.block();
-        let id = block.id(host);
-        let replaceable = AIRS.contains(&id.as_str()) || host.block_in_tag(block, "minecraft:replaceable") == Some(true);
-        let thick_snow = id == "minecraft:snow"
-            && state.property(&host.block_states(), "layers").ok().flatten() != Some("1");
-        if !replaceable || thick_snow {
+        let free = match self.replace(state.block()) {
+            Replace::Yes => true,
+            Replace::Snow => state.property(&host.block_states(), "layers").ok().flatten() == Some("1"),
+            Replace::No => false,
+        };
+        if !free {
             return Some(false);
         }
         let cell = cell(pos);
         if self.hanging.iter().any(|hanging| intersects(hanging, &cell)) {
             return Some(false);
         }
-        let [x1, y1, z1, x2, y2, z2] = cell;
-        let entities = self.level.entities_in(host, [x1, y1, z1], [x2, y2, z2])?;
-        Some(entities.into_iter().all(|entity| {
-            entity.kind(host).is_some_and(|kind| LOOSE.contains(&kind.id(host).as_str()))
-        }))
+        self.occupied(pos, &cell).map(|occupied| !occupied)
     }
 }
 

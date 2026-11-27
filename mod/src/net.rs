@@ -38,7 +38,6 @@ pub fn register(r: &mut dyn Registrar) {
 }
 
 /// Envoie le mode du joueur au serveur. `false` s'il n'est pas parti (pas encore connecté, serveur sans le mod).
-#[expect(dead_code, reason = "la touche M et la molette l'appellent à la tâche 10")]
 pub fn send_mode(host: &mut dyn ClientHost, mode: Mode) -> bool {
     let token = lock(&MODE);
     token.as_ref().is_some_and(|t| t.send(host, &ModeMsg { mode: mode.code() }).is_ok())

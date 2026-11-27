@@ -984,6 +984,274 @@ def undo_creative():
     no_panic()
 
 
+# --- Modes, aperçu et texte (§5, §10) ---------------------------------------------------------
+# Le mode ne se lit pas directement. Le texte sous le viseur se voit seulement à l'écran (captures de preview_screens),
+# et le `diag!` qui l'écrit ne sort pas d'un mod wasm : sa sortie d'erreur ne va nulle part. Le mode se reconnaît donc
+# à ce que le serveur pose : un clic droit sur le dessus d'un sol et un sur la face est d'un mur, en créatif, font une
+# empreinte propre à chacun des sept modes (§6.3). Le mode vit dans le client jusqu'à la fermeture du jeu : chaque
+# scénario qui le change le remet à Sans verrou, le mode des scénarios de pose et de casse.
+
+MODES = ["Nord-Sud", "Nord-Sud + vertical", "Est-Ouest", "Est-Ouest + vertical", "Horizontal", "Vertical", "Sans verrou"]
+# Par mode : les blocs posés sur le sol, dont la ligne nord-sud de la case visée, et contre le mur, dont la rangée
+# nord-sud de la case visée.
+PRINTS = {
+    "Nord-Sud": (5, 5, 5, 5),
+    "Nord-Sud + vertical": (5, 5, 25, 5),
+    "Est-Ouest": (5, 1, 0, 0),
+    "Est-Ouest + vertical": (5, 1, 5, 1),
+    "Horizontal": (0, 0, 5, 5),
+    "Vertical": (0, 0, 5, 1),
+    "Sans verrou": (25, 5, 25, 5),
+}
+WHEEL_KEY = "key.keyboard.grave.accent"
+SHOTS = E2E_HOME / "shots"
+
+
+def clear_print_area() -> None:
+    """Vide le sol 5×5 et le mur de l'empreinte, et ce qui a été posé devant."""
+    ctl("fill", 18, 201, 12, 22, 202, 16, "air")
+    ctl("fill", 16, 201, 8, 17, 205, 12, "air")
+
+
+def server_mode() -> str:
+    """Le mode que le serveur applique, d'après ce qu'il pose (voir plus haut), en créatif et baguette en main. Un sol
+    5×5 (x 18 à 22, z 12 à 16, en y = 201) visé par le dessus, un mur 5×5 (x = 16, y 201 à 205, z 8 à 12) visé par sa
+    face est ; tout est retiré après."""
+    clear_print_area()
+    floor_5x5()
+    ctl("fill", 16, 201, 8, 16, 205, 12, "stone")
+    wand_click(20, 201, 14, "up")
+    wand_click(16, 203, 10, "east")
+    found = (
+        count(18, 202, 12, 22, 202, 16).get("stone", 0),
+        count(20, 202, 12, 20, 202, 16).get("stone", 0),
+        count(17, 201, 8, 17, 205, 12).get("stone", 0),
+        count(17, 203, 8, 17, 203, 12).get("stone", 0),
+    )
+    clear_print_area()
+    for name, expected in PRINTS.items():
+        if found == expected:
+            return name
+    raise AssertionError(f"aucun mode ne pose ça : {found}")
+
+
+def press_mode() -> None:
+    """Appuie sur M, comme un joueur. La touche reste enfoncée 2 ticks : le client la lit à chaque tick."""
+    ctl("key", "m", "down")
+    ctl("wait", 2)
+    ctl("key", "m", "up")
+    ctl("wait", 2)
+
+
+def set_mode(name: str) -> None:
+    """Appuie sur M jusqu'au mode `name`, en créatif et baguette en main."""
+    for _ in range((MODES.index(name) - MODES.index(server_mode())) % len(MODES)):
+        press_mode()
+
+
+def restore_mode() -> None:
+    """Remet Sans verrou, le mode des autres scénarios."""
+    ctl("release")
+    ctl("command", "gamemode creative")
+    hold("builderswand:iron_wand")
+    set_mode("Sans verrou")
+
+
+@scenario
+def mode_key():
+    """M passe au mode suivant (§5) : le jeu démarre en Sans verrou, et sept appuis font passer le serveur par les
+    sept modes, dans l'ordre de §6.3, jusqu'à Sans verrou."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    start = server_mode()
+    seen = []
+    try:
+        for _ in MODES:
+            press_mode()
+            seen.append(server_mode())
+    finally:
+        restore_mode()
+    check(start == "Sans verrou", f"mode de départ : {start}")
+    check(seen == MODES, f"modes vus : {seen}")
+    no_panic()
+
+
+def wheel_notch(steps: int) -> int:
+    """`²` enfoncée, un tour de molette de `steps` crans (positif vers le haut). Rend la case choisie de la barre."""
+    ctl("key", WHEEL_KEY, "down")
+    try:
+        ctl("wait", 2)
+        ctl("scroll-at", 320, 180, steps)
+        ctl("wait", 3)
+        return ctl_json("state")["selected"]
+    finally:
+        ctl("key", WHEEL_KEY, "up")
+        ctl("wait", 2)
+
+
+@scenario
+def mode_wheel():
+    """`²` maintenue, baguette en main, la molette change de mode (§5) : un cran vers le bas donne le mode suivant, un
+    cran vers le haut le précédent, et la barre d'objets ne défile pas. Une pierre en main, elle défile."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    try:
+        start = server_mode()
+        selected_down = wheel_notch(-1)
+        down = server_mode()
+        selected_up = wheel_notch(1)
+        up = server_mode()
+        hold("minecraft:stone")
+        selected_stone = wheel_notch(-1)
+        hold("builderswand:iron_wand")
+        after_stone = server_mode()
+    finally:
+        restore_mode()
+    check(start == "Sans verrou", f"mode de départ : {start}")
+    check(down == "Nord-Sud", f"un cran vers le bas : {down} au lieu de Nord-Sud")
+    check(up == "Sans verrou", f"un cran vers le haut : {up} au lieu de Sans verrou")
+    check(selected_down == 1 and selected_up == 1, f"la barre d'objets a défilé : cases {selected_down}, {selected_up}")
+    check(selected_stone == 2, f"une pierre en main, la barre n'a pas défilé : case {selected_stone}")
+    check(after_stone == "Sans verrou", f"une pierre en main, le mode a changé : {after_stone}")
+    no_panic()
+
+
+@scenario
+def mode_applies_to_server():
+    """Point de vigilance 2 : M pressée juste avant le clic. Le mode passe de Nord-Sud + vertical à Est-Ouest et le clic
+    droit part au tick suivant, en survie : seule une ligne est-ouest est posée, le serveur applique le mode
+    affiché."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    try:
+        set_mode("Nord-Sud + vertical")
+        ctl("command", "gamemode survival")
+        give("minecraft:stone", 64)
+        floor_5x5()
+        ctl("wait", 3)
+        ctl("look-at", "block", 20, 201, 14, "up")
+        ctl("key", "m", "down")
+        ctl("wait", 1)
+        ctl("mouse", "right", "click")
+        ctl("key", "m", "up")
+        ctl("wait", 4)
+        placed = count(10, 202, 5, 30, 210, 25)
+        row = count(18, 202, 14, 22, 202, 14)
+        stone = item_count("minecraft:stone")
+    finally:
+        restore_mode()
+    check(placed == {"stone": 5} and row == {"stone": 5}, f"posé : {placed}, dont la ligne z = 14 : {row}")
+    check(stone == 59, f"pierres restantes : {stone}")
+    no_panic()
+
+
+@scenario
+def mode_after_relog():
+    """Le mode reste celui du client jusqu'à la fermeture du jeu (§5). Le serveur l'oublie à la déconnexion et le
+    reçoit à la connexion : en Est-Ouest, le monde quitté et rouvert, il pose toujours en Est-Ouest."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    try:
+        set_mode("Est-Ouest")
+        ctl("disconnect")
+        ctl("open", "arene")
+        ctl("wait-ready")
+        ctl("wait", 20)
+        reset_arena("creative")
+        hold("builderswand:iron_wand")
+        after = server_mode()
+    finally:
+        restore_mode()
+    check(after == "Est-Ouest", f"mode du serveur après la reconnexion : {after}")
+    no_panic()
+
+
+@scenario
+def mode_break_agrees():
+    """Le client juge la casse avec le mode affiché, comme le serveur (§8.1) : en Horizontal, la baguette ne fait rien
+    sur un sol, et le bouton gauche maintenu y mine à la main au lieu d'être annulé."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    try:
+        set_mode("Horizontal")
+        ctl("command", "gamemode survival")
+        floor_5x5()
+        state = hold_attack(20, 201, 14, "up", 10)
+        floor = count(18, 201, 12, 22, 201, 16)
+    finally:
+        restore_mode()
+    mining = state["mining"]
+    check(mining is not None and mining["progress"] > 0, f"pas de minage à la main : {mining}")
+    check(floor == {"stone": 25}, f"sol : {floor}")
+    no_panic()
+
+
+def shot(name: str) -> None:
+    """Une capture de l'écran dans E2E_HOME/shots/, que Claude lit : le texte sous le viseur et les contours."""
+    SHOTS.mkdir(exist_ok=True)
+    ctl("wait", 4)
+    ctl("screenshot", SHOTS / f"{name}.png")
+
+
+@scenario
+def preview_screens():
+    """Les textes et les contours de §10, en captures (le texte ne se lit pas autrement) :
+    - preview_counts : sol 5×5, 10 pierres, baguette en fer → « Sans verrou · pose 10 · casse 25 », 10 cases blanches
+      au-dessus du sol, le sol en rouge ;
+    - preview_missing : sans pierre → « Sans verrou · pose 0 (pas de stone) » (le nom du jeu de test, en anglais) ;
+    - preview_sky : le ciel visé → « Sans verrou » ;
+    - preview_face : Horizontal sur le sol → « Horizontal · rien sur cette face » ;
+    - preview_mode_m : un appui sur M de plus → « Vertical · … » ;
+    - preview_wall : Est-Ouest + vertical sur un mur face nord → « Est-Ouest + vertical · pose 25 · casse 25 » ;
+    - preview_worn : à 1 de durabilité → « Baguette usée »."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 10)
+    floor_5x5()
+    # Debout sur un bloc derrière le sol, pour le voir d'en haut, à portée.
+    ctl("setblock", 20, 202, 11, "stone")
+    ctl("tp", 20.5, 203, 11.5)
+    ctl("wait", 3)
+    ctl("look-at", "block", 20, 201, 14, "up")
+    shot("preview_counts")
+    ctl("setblock", 20, 202, 11, "air")
+    ctl("tp", 20.5, 201, 10.5)
+    ctl("wait", 3)
+    ctl("look-at", "block", 20, 201, 14, "up")
+    ctl("command", "clear @s minecraft:stone")
+    shot("preview_missing")
+    ctl("look", 0, -90)
+    shot("preview_sky")
+    try:
+        ctl("command", "gamemode creative")
+        set_mode("Horizontal")
+        ctl("command", "gamemode survival")
+        give("minecraft:stone", 64)
+        floor_5x5()
+        ctl("wait", 3)
+        ctl("look-at", "block", 20, 201, 14, "up")
+        shot("preview_face")
+        press_mode()
+        shot("preview_mode_m")
+        ctl("command", "gamemode creative")
+        set_mode("Est-Ouest + vertical")
+        ctl("command", "gamemode survival")
+        ctl("fill", 18, 201, 12, 22, 201, 16, "air")
+        ctl("fill", 18, 201, 13, 22, 205, 13, "stone")
+        ctl("wait", 3)
+        ctl("look-at", "block", 20, 203, 13, "north")
+        shot("preview_wall")
+    finally:
+        restore_mode()
+    reset_arena("survival")
+    hold("builderswand:iron_wand[damage=249]")
+    floor_5x5()
+    ctl("wait", 3)
+    ctl("look-at", "block", 20, 201, 14, "up")
+    shot("preview_worn")
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0

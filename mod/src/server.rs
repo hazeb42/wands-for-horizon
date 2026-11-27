@@ -1,6 +1,6 @@
 // La moitié serveur de Builder's Wand : le mode et l'historique de chaque joueur, la pose au clic droit (§7), la
-// casse au clic gauche (§8) et l'annulation (§9). Le calcul des coups (`plan`, `plan_break`) ne fait que lire : le
-// client s'en sert aussi, pour savoir si la baguette agit.
+// casse au clic gauche (§8) et l'annulation (§9). Le calcul des coups (`plan`, `plan_break`, `preview`) ne fait que
+// lire : le client s'en sert aussi, pour savoir si la baguette agit et pour l'aperçu.
 
 use crate::engine::{self, Action, BlockInfo, Broken, Face, History, Mode, Placed, Pos, Tier, UndoPlan};
 use crate::net::{ModeMsg, UndoMsg};
@@ -115,7 +115,7 @@ fn look(yaw: f32) -> Face {
 
 /// La baguette `stack` de `player` : son matériau, le créatif, et sa durabilité restante, `None` en créatif ou pour
 /// l'incassable. `Worn` à 1 de durabilité (§6.4), `Nothing` pour un objet qui n'est pas une baguette.
-fn wand(host: &dyn Host, player: PlayerRef, stack: &ItemStack) -> Result<(Tier, bool, Option<u32>), Refusal> {
+pub fn wand(host: &dyn Host, player: PlayerRef, stack: &ItemStack) -> Result<(Tier, bool, Option<u32>), Refusal> {
     let tier = Tier::from_item(&stack.item().id(host)).ok_or(Refusal::Nothing)?;
     let creative = player.is_creative(host).unwrap_or(false);
     let durability = match host.max_damage(stack.item()) {
@@ -128,14 +128,25 @@ fn wand(host: &dyn Host, player: PlayerRef, stack: &ItemStack) -> Result<(Tier, 
     Ok((tier, creative, durability))
 }
 
-/// Le coup de baguette de `player`, `stack` en main principale, sur la face `face` du bloc `pos` : quel bloc,
-/// quel objet, et quelles cases (§6, §7.0 à §7.4). Ne change rien ; lu des deux côtés.
-pub fn plan(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> Result<Plan, Refusal> {
-    let (tier, creative, durability) = wand(host, player, stack)?;
-    let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
+/// Ce qu'un clic droit poserait contre le bloc visé, avant le parcours de la couche (§7.0 à §7.4).
+struct Pick {
+    target: BlockInfo,
+    placed: BlockInfo,
+    block: BlockKey,
+    /// L'objet qui pose le bloc, son id et sa clé.
+    item: String,
+    key: ItemKey,
+    cost: u32,
+    /// Combien de cases le joueur peut payer (§7.4), `None` en créatif.
+    affordable: Option<usize>,
+}
+
+/// Le bloc à poser contre la face `face` du bloc `pos`, l'objet qui le paie et combien de cases le joueur peut payer.
+/// `None` quand la baguette ne pose rien ici : cible refusée, aucun objet qui pose le bloc.
+fn pick(host: &dyn Host, player: PlayerRef, view: &WorldView, pos: Pos, face: Face, tier: Tier, creative: bool) -> Option<Pick> {
     let level = view.level;
     let front = add(pos, face.normal());
-    let target = view.info(pos).ok_or(Refusal::Nothing)?;
+    let target = view.info(pos)?;
     let offhand = host
         .living(player.entity())
         .and_then(|living| living.hand_item(host, Hand::Off))
@@ -143,33 +154,74 @@ pub fn plan(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, fac
         .and_then(|block| host.block_state_default(block))
         .map(|state| view::block_info(host, level, state, front));
     let sources = Sources::of(host, player);
-    let choice = engine::choose(&target, offhand.as_ref(), &|item| creative || sources.count(item) > 0)
-        .ok_or(Refusal::Nothing)?;
+    let choice = engine::choose(&target, offhand.as_ref(), &|item| creative || sources.count(item) > 0)?;
     // L'objet qui pose vraiment le bloc (§7.1) : sans lui, la cible est refusée.
-    let block = host.block_key(&choice.block).ok_or(Refusal::Nothing)?;
-    let item = host
-        .block_item(block)
-        .filter(|&item| host.item_block(item) == Some(block))
-        .ok_or(Refusal::Nothing)?
-        .id(host);
-    let default = host.block_state_default(block).ok_or(Refusal::Nothing)?;
+    let block = host.block_key(&choice.block)?;
+    let key = host.block_item(block).filter(|&item| host.item_block(item) == Some(block))?;
+    let item = key.id(host);
+    let default = host.block_state_default(block)?;
     let placed = view::block_info(host, level, default, front);
     let affordable = (!creative).then(|| engine::affordable(choice.cost, sources.count(&item), tier.per_use()));
-    let limit = engine::limit(tier, durability, affordable);
-    let cells = engine::layer(&view, pos, face, mode, limit);
+    Some(Pick { target, placed, block, item, key, cost: choice.cost, affordable })
+}
+
+/// Le coup de baguette de `player`, `stack` en main principale, sur la face `face` du bloc `pos` : quel bloc,
+/// quel objet, et quelles cases (§6, §7.0 à §7.4). Ne change rien ; lu des deux côtés.
+pub fn plan(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> Result<Plan, Refusal> {
+    let (tier, creative, durability) = wand(host, player, stack)?;
+    let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
+    let pick = pick(host, player, &view, pos, face, tier, creative).ok_or(Refusal::Nothing)?;
+    let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, pick.affordable));
     if cells.is_empty() {
         return Err(Refusal::Nothing);
     }
-    Ok(Plan { level, tier, creative, target, placed, block, item, cost: choice.cost, cells })
+    let Pick { target, placed, block, item, cost, .. } = pick;
+    Ok(Plan { level: view.level, tier, creative, target, placed, block, item, cost, cells })
 }
 
-/// Le client : la baguette agit-elle ? Un succès balance le bras et garde le clic pour elle, sinon le clic continue
-/// (la main gauche, par exemple). Le serveur refait tout le calcul, sans rien recevoir du client.
-pub fn predict(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face) -> InteractionResult {
-    match plan(host, player, stack, pos, face, Mode::DEFAULT) {
+/// Le client : la baguette agit-elle, dans le mode `mode` que le client affiche ? Un succès balance le bras et garde
+/// le clic pour elle, sinon le clic continue (la main gauche, par exemple). Le serveur refait tout le calcul avec le
+/// mode que le client lui a envoyé (§5).
+pub fn predict(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> InteractionResult {
+    match plan(host, player, stack, pos, face, mode) {
         Ok(_) => InteractionResult::Success,
         Err(_) => InteractionResult::Pass,
     }
+}
+
+/// Ce que la baguette ferait du bloc visé, pour l'aperçu du client (§10) : le même calcul que `plan` et
+/// `plan_break`, avec un seul parcours. La couche de la pose est le début de celle de la casse : le même parcours,
+/// arrêté plus tôt par ce que le joueur peut payer.
+pub struct Preview {
+    /// Les cases de la couche `S`, dans l'ordre du parcours.
+    pub cells: Vec<Pos>,
+    /// Combien des premières cases de `cells` le clic droit poserait, `None` s'il ne pose rien ici.
+    pub place: Option<usize>,
+    /// Le clic gauche casserait-il toutes les cases de `cells` ?
+    pub breaks: bool,
+    /// L'objet qui pose le bloc, quand le joueur ne peut en payer aucune case (§10).
+    pub missing: Option<ItemKey>,
+}
+
+/// L'aperçu du coup de `player`, `stack` en main principale, sur la face `face` du bloc `pos`, dans le mode `mode`.
+/// `Nothing` quand la baguette ne fait rien de ce bloc, ni pose ni casse.
+pub fn preview(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> Result<Preview, Refusal> {
+    let (tier, creative, durability) = wand(host, player, stack)?;
+    let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
+    let pick = pick(host, player, &view, pos, face, tier, creative);
+    let breaks = breaking(host, &view, pos, tier).is_ok();
+    // Les limites de §6.4 : la casse ne se paie pas, la pose oui.
+    let place_limit = pick.as_ref().map(|pick| engine::limit(tier, durability, pick.affordable));
+    let walk = match (place_limit, breaks) {
+        (_, true) => engine::limit(tier, durability, None),
+        // Au moins une case, pour savoir s'il y a une couche à payer quand il manque les objets.
+        (Some(limit), false) => limit.max(1),
+        (None, false) => return Err(Refusal::Nothing),
+    };
+    let cells = engine::layer(&view, pos, face, mode, walk);
+    let place = place_limit.map(|limit| limit.min(cells.len()));
+    let missing = pick.filter(|pick| pick.affordable == Some(0)).map(|pick| pick.key);
+    Ok(Preview { cells, place, breaks, missing })
 }
 
 /// Le point d'accroche `use_on` du serveur, pour une baguette en main principale : calcule le coup et le pose, tout
@@ -302,8 +354,26 @@ pub fn plan_break(
 ) -> Result<BreakPlan, Refusal> {
     let (tier, creative, durability) = wand(host, player, stack)?;
     let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
-    let level = view.level;
-    let state = level.block_state(host, pos).ok_or(Refusal::Nothing)?;
+    let Breaking { block, ore, item } = breaking(host, &view, pos, tier)?;
+    let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, None).min(cap));
+    if cells.is_empty() {
+        return Err(Refusal::Nothing);
+    }
+    Ok(BreakPlan { level: view.level, tier, creative, block, ore, item, cells })
+}
+
+/// Ce que donne le bloc visé quand la baguette le casse (§8.3).
+struct Breaking {
+    /// Son type `T`.
+    block: BlockKey,
+    ore: bool,
+    /// Pour un bloc de construction, l'objet qui le pose.
+    item: Option<ItemKey>,
+}
+
+/// La baguette du matériau `tier` casse-t-elle le bloc `pos` (§8.1, §8.2) ? `Nothing` si elle ne le casse pas.
+fn breaking(host: &dyn Host, view: &WorldView, pos: Pos, tier: Tier) -> Result<Breaking, Refusal> {
+    let state = view.level.block_state(host, pos).ok_or(Refusal::Nothing)?;
     let target = view.info(pos).ok_or(Refusal::Nothing)?;
     let block = state.block();
     // Le minerai d'abord : un minerai qui est aussi un bloc de construction donne le butin d'un minerai (§8.3).
@@ -318,11 +388,7 @@ pub fn plan_break(
     } else {
         Some(host.block_item(block).filter(|&item| host.item_block(item) == Some(block)).ok_or(Refusal::Nothing)?)
     };
-    let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, None).min(cap));
-    if cells.is_empty() {
-        return Err(Refusal::Nothing);
-    }
-    Ok(BreakPlan { level, tier, creative, block, ore, item, cells })
+    Ok(Breaking { block, ore, item })
 }
 
 /// Le point d'accroche `left_click_block` du serveur : la baguette en main principale de `player` casse d'un coup la
