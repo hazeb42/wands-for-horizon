@@ -1,0 +1,390 @@
+// Le monde tel que le moteur le voit (§6.2, §7.0, §7.3), lu par l'API du même côté que l'appel : le monde du
+// client pour l'aperçu, celui du serveur pour la pose. Et les piles qui paient une pose (§7.4).
+
+use crate::engine::{BlockInfo, Family, LayerView, Placed, Pos, UndoView};
+use mod_api::{BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, ItemStack};
+use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
+
+const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
+/// Les seules entités qui n'empêchent pas une pose : les objets au sol et les orbes d'XP (§7.3).
+const LOOSE: [&str; 2] = ["minecraft:item", "minecraft:experience_orb"];
+/// Les barrières, murets et vitres, par leurs tags. Les barreaux de fer n'ont pas de tag : `BARS`.
+const CONNECTED_TAGS: [&str; 3] = ["minecraft:fences", "minecraft:walls", "c:glass_panes"];
+const BARS: &str = "minecraft:iron_bars";
+/// Un cube plein, en coordonnées du bloc.
+const FULL: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+
+/// La case `pos`, en coordonnées du monde.
+fn cell(pos: Pos) -> [f64; 6] {
+    let [x, y, z] = pos.map(f64::from);
+    [x, y, z, x + 1.0, y + 1.0, z + 1.0]
+}
+
+/// Les propriétés d'un état, nom puis valeur.
+fn props_of(host: &dyn Host, state: BlockState) -> Vec<(String, String)> {
+    let states = host.block_states();
+    let definition = states.definition(state.block()).unwrap_or_default();
+    definition
+        .into_iter()
+        .filter_map(|property| {
+            let value = state.property(&states, &property.name).ok()??.to_owned();
+            Some((property.name, value))
+        })
+        .collect()
+}
+
+/// Ce que le moteur sait d'un état de bloc (§7.0). `pos` sert à lire sa forme : sur le serveur, celle de l'état
+/// lui-même (`LevelRef::block_shape`). Le client ne lit pas les formes : un état qui est vraiment en `pos` y
+/// est jugé par ses boîtes de collision dans le monde, et tout autre état (l'objet de la main gauche) compte
+/// comme un bloc qui n'est pas un cube plein. C'est un aperçu : le serveur décide.
+pub fn block_info(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos) -> BlockInfo {
+    let block = state.block();
+    let id = block.id(host);
+    let props = props_of(host, state);
+    let in_tag = |tag: &str| host.block_in_tag(block, tag).unwrap_or(false);
+    let family = if in_tag("minecraft:stairs") {
+        Family::Stairs
+    } else if in_tag("minecraft:slabs") {
+        Family::Slab
+    } else if in_tag("minecraft:leaves") {
+        Family::Leaves
+    } else if id == BARS || CONNECTED_TAGS.iter().any(|tag| in_tag(tag)) {
+        Family::Connected
+    } else if props.iter().any(|(key, _)| key == "snowy") {
+        Family::Grassy
+    } else {
+        Family::Plain
+    };
+    let full_cube = match level.block_shape(host, state, pos, BlockShapeKind::Collision) {
+        Some(boxes) => boxes == [FULL],
+        None if level.block_state(host, pos) == Some(state) => level
+            .collision_boxes(host, cell(pos))
+            .is_some_and(|boxes| boxes.contains(&cell(pos))),
+        None => false,
+    };
+    let has_block_entity = host.block_states().has_block_entity(state).unwrap_or(true);
+    BlockInfo { id, props, full_cube, family, has_block_entity }
+}
+
+/// Le monde d'un joueur pour un coup de baguette sur le bloc `target`.
+pub struct WorldView<'h> {
+    host: &'h dyn Host,
+    pub level: LevelRef,
+    /// Le type du bloc visé.
+    target: Option<BlockKey>,
+    /// Le joueur pose-t-il des blocs : en survie ou en créatif, pas en aventure ni en spectateur (§7.3) ?
+    builder: bool,
+    /// `[min_y, min_y + hauteur)`.
+    heights: (i32, i32),
+    /// `[min_x, min_z, max_x, max_z]`. Le client ne la lit pas : seul le serveur l'applique.
+    border: Option<[f64; 4]>,
+}
+
+impl<'h> WorldView<'h> {
+    pub fn of_player(host: &'h dyn Host, player: PlayerRef, target: Pos) -> Option<WorldView<'h>> {
+        let level = player.level(host)?;
+        let (min_y, height) = level.height(host)?;
+        let builder = matches!(player.game_mode(host), Some(GameMode::Survival | GameMode::Creative));
+        Some(WorldView {
+            host,
+            level,
+            target: level.block(host, target),
+            builder,
+            heights: (min_y, min_y + height),
+            border: level.world_border(host),
+        })
+    }
+
+    /// Le bloc de `pos`, `None` s'il n'est pas chargé.
+    pub fn info(&self, pos: Pos) -> Option<BlockInfo> {
+        if !self.loaded(pos) {
+            return None;
+        }
+        let state = self.level.block_state(self.host, pos)?;
+        Some(block_info(self.host, self.level, state, pos))
+    }
+
+    fn loaded(&self, pos: Pos) -> bool {
+        (self.heights.0..self.heights.1).contains(&pos[1]) && self.level.is_loaded(self.host, pos)
+    }
+
+    /// Le coin nord-ouest de la case est-il dans la bordure, comme `WorldBorder.isWithinBounds(BlockPos)` ?
+    fn inside_border(&self, pos: Pos) -> bool {
+        self.border.is_none_or(|[min_x, min_z, max_x, max_z]| {
+            let (x, z) = (f64::from(pos[0]), f64::from(pos[2]));
+            (min_x..max_x).contains(&x) && (min_z..max_z).contains(&z)
+        })
+    }
+}
+
+impl LayerView for WorldView<'_> {
+    fn same_type(&self, pos: Pos) -> Option<bool> {
+        if !self.loaded(pos) {
+            return None;
+        }
+        let block = self.level.block(self.host, pos)?;
+        Some(self.target == Some(block))
+    }
+
+    /// §7.3 : de l'air ou un bloc du tag `minecraft:replaceable` (la neige à une seule épaisseur), dans la hauteur
+    /// du monde et la bordure, sans autre entité que des objets au sol et des orbes, pour un joueur qui pose.
+    fn front_free(&self, pos: Pos) -> Option<bool> {
+        let host = self.host;
+        if !self.builder || !(self.heights.0..self.heights.1).contains(&pos[1]) || !self.inside_border(pos) {
+            return Some(false);
+        }
+        if !self.level.is_loaded(host, pos) {
+            return None;
+        }
+        let state = self.level.block_state(host, pos)?;
+        let block = state.block();
+        let id = block.id(host);
+        let replaceable = AIRS.contains(&id.as_str()) || host.block_in_tag(block, "minecraft:replaceable") == Some(true);
+        let thick_snow = id == "minecraft:snow"
+            && state.property(&host.block_states(), "layers").ok().flatten() != Some("1");
+        if !replaceable || thick_snow {
+            return Some(false);
+        }
+        let [x1, y1, z1, x2, y2, z2] = cell(pos);
+        let entities = self.level.entities_in(host, [x1, y1, z1], [x2, y2, z2])?;
+        Some(entities.into_iter().all(|entity| {
+            entity.kind(host).is_some_and(|kind| LOOSE.contains(&kind.id(host).as_str()))
+        }))
+    }
+}
+
+/// Les propriétés qui disent l'orientation d'un bloc posé : celles que l'annulation compare (§9).
+pub const ORIENTATION: [&str; 4] = ["facing", "half", "type", "axis"];
+
+impl UndoView for WorldView<'_> {
+    fn still_there(&self, p: &Placed) -> bool {
+        let Some(state) = self.loaded(p.pos).then(|| self.level.block_state(self.host, p.pos)).flatten() else {
+            return false;
+        };
+        let states = self.host.block_states();
+        state.block().id(self.host) == p.block
+            && p.orient.iter().all(|(key, value)| state.property(&states, key).ok().flatten() == Some(value.as_str()))
+    }
+
+    fn free(&self, pos: Pos) -> bool {
+        self.front_free(pos) == Some(true)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Les piles qui paient une pose (§7.4)
+// ---------------------------------------------------------------------------------------------
+
+/// Le composant d'un bundle, et celui d'une shulker.
+const BUNDLE_CONTENTS: &str = "minecraft:bundle_contents";
+const CONTAINER: &str = "minecraft:container";
+/// La case de la main gauche dans `PlayerRef::inventory_slots`.
+const OFFHAND_SLOT: u32 = 40;
+
+/// Où se trouve une pile dans une case de l'inventaire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inner {
+    /// La pile de la case elle-même.
+    Top,
+    /// L'entrée `i` du contenu du bundle de la case.
+    Bundle(usize),
+    /// L'entrée `i` du contenu de la shulker de la case.
+    Shulker(usize),
+}
+
+#[derive(Clone, Debug)]
+struct Pile {
+    /// La case de l'inventaire (`inventory_slots`) ; `None` sur le client, qui ne prend rien.
+    slot: Option<u32>,
+    inner: Inner,
+    item: String,
+    count: u32,
+}
+
+/// Les piles payables d'un joueur, dans l'ordre où elles paient (§7.4) : l'inventaire principal (9 à 35), la barre
+/// d'objets (0 à 8), le contenu des bundles, puis celui des shulkers, dans le même ordre de cases, et la main gauche
+/// en dernier.
+pub struct Sources {
+    piles: Vec<Pile>,
+    /// Les piles des cases, telles qu'elles étaient à la lecture : celles que `take` réécrit.
+    stacks: Vec<(u32, ItemStack)>,
+}
+
+/// La valeur d'un composant de la pile, sans ceux de l'objet par défaut.
+fn component<'s>(stack: &'s ItemStack, id: &str) -> Option<&'s Tag> {
+    stack.components()?.as_nbt().iter().find(|(key, _)| key.to_string_lossy() == id).map(|(_, value)| value)
+}
+
+/// L'id et le nombre d'une pile écrite en NBT (`{id: "minecraft:stone", count: 9}`).
+fn nbt_stack(tag: &Tag) -> Option<(String, u32)> {
+    let Some(Tag::String(id)) = tag.get("id") else {
+        return None;
+    };
+    let count = match tag.get("count") {
+        Some(Tag::Int(n)) => u32::try_from(*n).ok()?,
+        None => 1,
+        _ => return None,
+    };
+    Some((id.to_string_lossy(), count))
+}
+
+/// Les piles d'un bundle (`Bundle`) ou d'une shulker (`Shulker`), avec leur rang dans la liste du composant.
+fn contents(stack: &ItemStack, id: &str) -> Vec<(Inner, String, u32)> {
+    let shulker = id.ends_with("shulker_box");
+    let (key, wrap): (&str, fn(usize) -> Inner) = if shulker {
+        (CONTAINER, Inner::Shulker)
+    } else if id.ends_with("bundle") {
+        (BUNDLE_CONTENTS, Inner::Bundle)
+    } else {
+        return Vec::new();
+    };
+    let Some(Tag::List(entries)) = component(stack, key) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, entry)| {
+            let entry = if shulker { entry.get("item")? } else { entry };
+            let (item, count) = nbt_stack(entry)?;
+            Some((wrap(i), item, count))
+        })
+        .collect()
+}
+
+impl Sources {
+    /// Les piles de `player`. Sur le serveur, avec leurs cases. Le client n'a que l'inventaire principal et la main
+    /// gauche, sans les numéros de cases : assez pour compter.
+    pub fn of(host: &dyn Host, player: PlayerRef) -> Sources {
+        let stacks: Vec<(Option<u32>, ItemStack)> = match player.inventory_slots(host) {
+            Some(slots) => slots.into_iter().map(|(slot, stack)| (Some(slot), stack)).collect(),
+            None => {
+                let main = player.inventory(host).unwrap_or_default();
+                let off = host.living(player.entity()).and_then(|living| living.hand_item(host, Hand::Off));
+                main.into_iter().map(|stack| (None, stack)).chain(off.map(|stack| (Some(OFFHAND_SLOT), stack))).collect()
+            }
+        };
+        // 9 à 35, puis 0 à 8, puis la main gauche ; les armures (36 à 39) et le reste ne paient pas.
+        let rank = |slot: Option<u32>| match slot {
+            None => Some(0),
+            Some(9..=35) => Some(0),
+            Some(0..=8) => Some(1),
+            Some(OFFHAND_SLOT) => Some(2),
+            Some(_) => None,
+        };
+        let mut ordered: Vec<(u8, Option<u32>, &ItemStack)> = stacks
+            .iter()
+            .filter_map(|(slot, stack)| Some((rank(*slot)?, *slot, stack)))
+            .collect();
+        ordered.sort_by_key(|(rank, slot, _)| (*rank, *slot));
+        let pile = |slot, inner, item, count| Pile { slot, inner, item, count };
+        // Les piles en vrac de l'inventaire et de la barre, puis les bundles, puis les shulkers, puis la main gauche.
+        let mut tops = Vec::new();
+        let mut bundles = Vec::new();
+        let mut shulkers = Vec::new();
+        let mut off = Vec::new();
+        for (rank, slot, stack) in ordered {
+            let id = stack.item().id(host);
+            if rank == 2 {
+                off.push(pile(slot, Inner::Top, id, stack.count()));
+                continue;
+            }
+            for (inner, item, count) in contents(stack, &id) {
+                let found = pile(slot, inner, item, count);
+                match inner {
+                    Inner::Shulker(_) => shulkers.push(found),
+                    _ => bundles.push(found),
+                }
+            }
+            tops.push(pile(slot, Inner::Top, id, stack.count()));
+        }
+        let piles = tops.into_iter().chain(bundles).chain(shulkers).chain(off).collect();
+        let stacks = stacks.into_iter().filter_map(|(slot, stack)| Some((slot?, stack))).collect();
+        Sources { piles, stacks }
+    }
+
+    /// Combien d'objets `item` (`minecraft:stone`) le joueur peut payer.
+    pub fn count(&self, item: &str) -> u32 {
+        self.piles.iter().filter(|pile| pile.item == item).map(|pile| pile.count).sum()
+    }
+
+    /// Prend jusqu'à `n` objets `item`, dans l'ordre de §7.4, et rend combien ont été pris. Seulement sur le serveur,
+    /// dans le même appel que la lecture : chaque case touchée est réécrite une fois.
+    pub fn take(&self, host: &mut dyn ServerHost, player: PlayerRef, item: &str, n: u32) -> u32 {
+        let mut left = n;
+        // Par case : ce qu'il faut retirer de chaque pile.
+        let mut cuts: Vec<(u32, Inner, u32)> = Vec::new();
+        for pile in self.piles.iter().filter(|pile| pile.item == item) {
+            if left == 0 {
+                break;
+            }
+            let Some(slot) = pile.slot else {
+                continue;
+            };
+            let cut = left.min(pile.count);
+            cuts.push((slot, pile.inner, cut));
+            left -= cut;
+        }
+        let mut taken = 0;
+        let mut slots: Vec<u32> = cuts.iter().map(|(slot, _, _)| *slot).collect();
+        slots.sort_unstable();
+        slots.dedup();
+        for slot in slots {
+            let Some((_, stack)) = self.stacks.iter().find(|(s, _)| *s == slot) else {
+                continue;
+            };
+            let here: Vec<(Inner, u32)> =
+                cuts.iter().filter(|(s, _, _)| *s == slot).map(|(_, inner, cut)| (*inner, *cut)).collect();
+            let Some(changed) = cut_stack(stack, &here) else {
+                diag!("case {slot} : contenu illisible, rien n'est pris");
+                continue;
+            };
+            match player.set_inventory_slot(host, slot, changed) {
+                Ok(()) => taken += here.iter().map(|(_, cut)| cut).sum::<u32>(),
+                Err(e) => diag!("case {slot} non réécrite : {e:?}"),
+            }
+        }
+        taken
+    }
+}
+
+/// La pile `stack` moins `cuts` : la pile elle-même, ou des entrées de son bundle ou de sa shulker. `Some(None)` pour
+/// une pile vidée, `None` pour un contenu qui ne se relit pas.
+fn cut_stack(stack: &ItemStack, cuts: &[(Inner, u32)]) -> Option<Option<ItemStack>> {
+    let mut stack = stack.clone();
+    let mut patch = Tag::Compound(stack.components().map(|c| c.as_nbt().clone()).unwrap_or_default());
+    let mut top = 0;
+    for &(inner, cut) in cuts {
+        let (key, i, nested) = match inner {
+            Inner::Top => {
+                top += cut;
+                continue;
+            }
+            Inner::Bundle(i) => (BUNDLE_CONTENTS, i, false),
+            Inner::Shulker(i) => (CONTAINER, i, true),
+        };
+        let Some(Tag::List(entries)) = patch.get_mut(key) else {
+            return None;
+        };
+        let entry = entries.get_mut(i)?;
+        let entry = if nested { entry.get_mut("item")? } else { entry };
+        let count = nbt_stack(entry)?.1.checked_sub(cut)?;
+        let Tag::Compound(fields) = entry else {
+            return None;
+        };
+        fields.insert("count".into(), Tag::Int(i32::try_from(count).ok()?));
+    }
+    // Les entrées vidées partent ; la liste reste, vide au besoin, comme dans un bundle ou une shulker vides.
+    for (key, nested) in [(BUNDLE_CONTENTS, false), (CONTAINER, true)] {
+        if let Some(Tag::List(entries)) = patch.get_mut(key) {
+            entries.retain(|entry| {
+                let entry = if nested { entry.get("item") } else { Some(entry) };
+                entry.and_then(nbt_stack).is_none_or(|(_, count)| count > 0)
+            });
+        }
+    }
+    if let (Some(_), Tag::Compound(patch)) = (stack.components(), patch) {
+        stack.set_components(patch).ok()?;
+    }
+    Some(stack.shrink(top))
+}

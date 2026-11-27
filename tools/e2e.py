@@ -229,6 +229,259 @@ def wands_exist():
     no_panic()
 
 
+# --- Pose au clic droit (§7) ------------------------------------------------------------------
+# Le joueur est en (20.5, 201, 10.5) et regarde le sud. Un sol de pierre 5×5 posé sur l'arène, en y = 201 (x 18 à 22,
+# z 12 à 16), est seul dans son plan : la couche de sa face du dessus est ce sol, et les blocs se posent en y = 202.
+
+STONE_PLACE = "minecraft:block.stone.place"
+
+
+def give(item: str, count: int = 1) -> None:
+    ctl("command", f"give @s {item} {count}")
+    ctl("wait", 2)  # le client n'a l'inventaire qu'un tick ou deux après
+
+
+def offhand(item: str, count: int) -> None:
+    ctl("command", f"item replace entity @s weapon.offhand with {item} {count}")
+    ctl("wait", 2)
+
+
+def floor_5x5() -> None:
+    ctl("fill", 18, 201, 12, 22, 201, 16, "stone")
+
+
+def wand_click(x: int, y: int, z: int, face: str | None = None) -> None:
+    """Vise une face du bloc et fait un clic droit, comme un joueur."""
+    ctl("wait", 3)  # le client doit avoir reçu les blocs posés juste avant pour les viser
+    ctl("look-at", "block", x, y, z, *([face] if face else []))
+    ctl("mouse", "right", "click")
+    ctl("wait", 4)
+
+
+def held() -> dict:
+    """La pile de la main principale, avec `durability_left` pour une baguette usable."""
+    return ctl_json("inventory")["held"]
+
+
+def item_count(item: str) -> int:
+    """Le nombre de `item` dans l'inventaire, main gauche comprise (pas le contenu des bundles ni des shulkers)."""
+    inventory = ctl_json("inventory")
+    found = inventory["hotbar"] + inventory["main"] + [inventory["offhand"]]
+    return sum(stack["count"] for stack in found if stack["item"] == item)
+
+
+def heard(sound: str) -> int:
+    """Combien de fois le client a entendu `sound` depuis le lancement."""
+    return ctl_json("status").get("heard", {}).get(sound, 0)
+
+
+@scenario
+def place_floor():
+    """Sans verrou, baguette en fer, 64 pierres : un clic sur le dessus d'un sol 5×5 pose 25 pierres au-dessus, en
+    paie 25, use la baguette de 25 et ne joue qu'un son."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    before = heard(STONE_PLACE)
+    wand_click(20, 201, 14, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 25}, f"posé hors de la couche : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 39, f"pierres restantes : {item_count('minecraft:stone')} au lieu de 39")
+    check(held().get("durability_left") == 225, f"durabilité : {held()}")
+    sounds = heard(STONE_PLACE) - before
+    check(sounds == 1, f"{sounds} sons de pose au lieu d'un")
+    no_panic()
+
+
+@scenario
+def place_limit():
+    """La baguette en pierre pose au plus 9 blocs par coup, sur un sol 10×10."""
+    reset_arena("survival")
+    hold("builderswand:stone_wand")
+    give("minecraft:stone", 64)
+    ctl("fill", 16, 201, 12, 25, 201, 21, "stone")
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 9}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 55, f"pierres restantes : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 122, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def place_wall_offhand():
+    """Des escaliers en chêne en main gauche, sur un mur de pierre 5×5 : les 25 cases posées sont des escaliers en
+    chêne, payés par la main gauche."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    offhand("minecraft:oak_stairs", 64)
+    ctl("fill", 18, 201, 13, 22, 205, 13, "stone")
+    wand_click(20, 203, 13, "north")
+    check(count(18, 201, 12, 22, 205, 12) == {"oak_stairs": 25}, f"devant le mur : {count(18, 201, 12, 22, 205, 12)}")
+    check(count(10, 201, 5, 30, 210, 12) == {"oak_stairs": 25}, f"posé ailleurs : {count(10, 201, 5, 30, 210, 12)}")
+    check(item_count("minecraft:oak_stairs") == 39, f"escaliers restants : {item_count('minecraft:oak_stairs')}")
+    no_panic()
+
+
+@scenario
+def place_through_water_grass():
+    """Devant un mur de pierre 5×2, une source d'eau (tenue par du verre) et des herbes hautes, dont la moitié haute
+    dépasse le mur : les dalles de la main gauche y sont posées, celle de l'eau `waterlogged=true`, et la moitié
+    haute des herbes part avec la basse. Le verre et la terre qui porte les herbes ferment leur case du mur."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    offhand("minecraft:stone_slab", 64)
+    ctl("fill", 18, 201, 13, 22, 202, 13, "stone")
+    for x, y, z in ((17, 201, 12), (18, 201, 11), (19, 201, 12)):
+        ctl("setblock", x, y, z, "glass")
+    ctl("setblock", 18, 201, 12, "water")
+    ctl("setblock", 21, 201, 12, "dirt")
+    ctl("command", "setblock 21 202 12 minecraft:tall_grass[half=lower]")
+    ctl("command", "setblock 21 203 12 minecraft:tall_grass[half=upper]")
+    ctl("wait", 3)
+    check(ctl_json("block", 21, 203, 12)["state"].startswith("minecraft:tall_grass"), "les herbes hautes ne tiennent pas")
+    wand_click(20, 202, 13, "north")
+    front = count(17, 201, 12, 23, 203, 12)
+    check(front == {"stone_slab": 8, "glass": 2, "dirt": 1}, f"devant le mur : {front}")
+    water = ctl_json("block", 18, 201, 12)["state"]
+    check("waterlogged=true" in water, f"la dalle posée dans l'eau : {water}")
+    grass = ctl_json("block", 21, 202, 12)["state"]
+    check(grass.startswith("minecraft:stone_slab") and "waterlogged=false" in grass, f"la dalle des herbes : {grass}")
+    check(item_count("minecraft:stone_slab") == 56, f"dalles restantes : {item_count('minecraft:stone_slab')}")
+    no_panic()
+
+
+@scenario
+def place_sources():
+    """Aucune pierre en vrac, 9 dans un bundle et 16 dans une shulker : les 25 sont posées, le bundle et la shulker
+    sont vides après."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give('minecraft:bundle[bundle_contents=[{id:"minecraft:stone",count:9}]]')
+    give('minecraft:shulker_box[container=[{slot:0,item:{id:"minecraft:stone",count:16}}]]')
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 25}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    for item in ("minecraft:bundle", "minecraft:shulker_box"):
+        found = [stack for stack in stacks() if stack["item"] == item]
+        check(len(found) == 1, f"{item} : {found}")
+        check("stone" not in found[0].get("components", ""), f"{item} n'est pas vide : {found[0]}")
+    check(held().get("durability_left") == 225, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def place_not_enough():
+    """10 pierres pour 25 cases : 10 sont posées."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 10)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 10}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 0, f"pierres restantes : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 240, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def place_player_cells_excluded():
+    """Point de vigilance 1 : le joueur debout sur le sol 5×5, à cheval sur deux cases (x = 20.0). Ses deux cases restent
+    vides, les 23 autres sont posées : il n'est jamais enfermé."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    ctl("tp", 20.0, 202, 14.5)
+    ctl("wait", 3)
+    position = ctl_json("state")["player"]["position"]
+    check(position == [20.0, 202.0, 14.5], f"le joueur n'est pas à cheval sur deux cases : {position}")
+    wand_click(20, 201, 16, "up")
+    check(count(18, 202, 12, 22, 202, 16) == {"stone": 23}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
+    for x in (19, 20):
+        check(ctl_json("block", x, 202, 14)["state"] == "minecraft:air", f"la case du joueur en x = {x} est remplie")
+    check(item_count("minecraft:stone") == 41, f"pierres restantes : {item_count('minecraft:stone')}")
+    no_panic()
+
+
+@scenario
+def place_worn():
+    """Une baguette en fer à 1 de durabilité ne pose rien et affiche « Baguette usée »."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand[damage=249]")
+    check(held().get("durability_left") == 1, f"durabilité de départ : {held()}")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    ctl("command", 'title @s actionbar "-"')
+    ctl("wait", 2)
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    actionbar = ctl_json("messages", 1)["actionbar"]
+    check(actionbar == "Baguette usée", f"barre d'action : {actionbar!r}")
+    check(item_count("minecraft:stone") == 64, f"pierres restantes : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 1, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def chest_still_opens():
+    """Un clic droit sur un coffre, baguette en main, ouvre le coffre et ne pose rien. Accroupi, la baguette est
+    utilisée : le coffre est refusé (entité de bloc), rien n'est posé et aucun écran ne s'ouvre."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    ctl("setblock", 20, 201, 12, "chest")
+    ctl("wait", 3)
+    try:
+        wand_click(20, 201, 12, "up")
+        screen = ctl_json("screen")["screen"]
+    finally:
+        ctl("close")
+    ctl("wait", 2)
+    check(screen != "playing", "l'écran du coffre ne s'est pas ouvert")
+    check(count(10, 201, 5, 30, 210, 25) == {"chest": 1}, f"posé : {count(10, 201, 5, 30, 210, 25)}")
+    ctl("key", "shift", "down")
+    try:
+        ctl("wait", 3)
+        wand_click(20, 201, 12, "up")
+        screen = ctl_json("screen")["screen"]
+    finally:
+        ctl("key", "shift", "up")
+        ctl("close")
+    check(screen == "playing", f"accroupi, un écran s'est ouvert : {screen}")
+    check(count(10, 201, 5, 30, 210, 25) == {"chest": 1}, f"accroupi, posé : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 64, f"pierres restantes : {item_count('minecraft:stone')}")
+    no_panic()
+
+
+@scenario
+def creative_free():
+    """En créatif, la baguette pose sans rien consommer ni s'user."""
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    wand_click(20, 201, 14, "up")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 25}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 64, f"pierres restantes : {item_count('minecraft:stone')}")
+    check(held().get("durability_left") == 250, f"durabilité : {held()}")
+    no_panic()
+
+
+@scenario
+def torch_target_refused():
+    """Une torche n'est pas un bloc de construction : un clic dessus ne fait rien, même avec des torches à poser."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:torch", 64)
+    ctl("setblock", 20, 201, 12, "torch")
+    ctl("wait", 3)
+    wand_click(20, 201, 12)
+    check(count(10, 201, 5, 30, 210, 25) == {"torch": 1}, f"posé : {count(10, 201, 5, 30, 210, 25)}")
+    check(item_count("minecraft:torch") == 64, f"torches restantes : {item_count('minecraft:torch')}")
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0
