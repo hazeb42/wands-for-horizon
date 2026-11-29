@@ -1,14 +1,16 @@
 // La moitié client de Builder's Wand : les touches (§5), le mode du joueur et son envoi au serveur, l'appui sur U
 // (§9), l'aperçu du bloc visé avec ses contours et son texte (§10), et l'infobulle des baguettes. Et ce que la
-// baguette fera du bloc visé, pour qu'un appui maintenu ne recommence pas un coup (§8.1).
+// baguette fera du bloc visé, pour qu'un appui maintenu ne recommence pas un coup (§8.1). La forme du bloc de la main
+// gauche, que le client ne lit pas, est demandée au serveur.
 
-use crate::engine::{self, Edge, Face, Family, Mode, Pos, Tier, Wheel};
+use crate::engine::{self, Edge, Face, Mode, Pos, Tier, Wheel};
+use crate::net::ShapeMsg;
 use crate::server::{self, Refusal};
 use crate::{net, view};
-use mod_api::{BlockShapeKind, BlockState, ClientHost, CrosshairTarget, DrawContext, Flow, GameMode, Hand, ItemKey};
+use mod_api::{BlockState, ClientHost, CrosshairTarget, DrawContext, Flow, GameMode, Hand, IPayloadContext, ItemKey};
 use mod_api::{ItemStack, KeyRegistration, PlayerRef, Registrar, Text, WorldDepth, WorldDrawContext, WorldLine};
+use std::collections::BTreeSet;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 const MOD_ID: &str = "builderswand";
 /// Les trois touches, sous « Builder's Wand » dans Options > Commandes : leur id et leur touche par défaut.
@@ -60,6 +62,8 @@ struct Client {
     red: Vec<Edge>,
     /// Le texte sous le viseur, `None` sans baguette en main principale.
     label: Option<String>,
+    /// Les blocs dont la forme a été demandée au serveur, par id.
+    asked: BTreeSet<String>,
 }
 
 static CLIENT: Mutex<Client> = Mutex::new(Client {
@@ -72,6 +76,7 @@ static CLIENT: Mutex<Client> = Mutex::new(Client {
     white: Vec::new(),
     red: Vec::new(),
     label: None,
+    asked: BTreeSet::new(),
 });
 
 fn client<T>(run: impl FnOnce(&mut Client) -> T) -> T {
@@ -97,7 +102,7 @@ pub fn register_keys(r: &mut dyn Registrar) {
 
 /// Un tick du client. M et U comptent au moment où elles s'enfoncent, en jeu et sans écran ouvert, quel que soit
 /// l'objet en main : M passe au mode suivant (§5), U part au serveur (§9). Puis le mode part au serveur s'il ne l'a
-/// pas, et l'aperçu se refait s'il a changé.
+/// pas, la forme du bloc de la main gauche est demandée si elle ne l'a pas été, et l'aperçu se refait s'il a changé.
 pub fn tick(host: &mut dyn ClientHost) {
     let playing = host.playing();
     let mode_down = playing && host.is_down(MOD_ID, KEY_MODE);
@@ -115,7 +120,39 @@ pub fn tick(host: &mut dyn ClientHost) {
     if undo_pressed && !net::send_undo(host) {
         diag!("annulation non envoyée : pas de serveur avec le mod");
     }
+    ask_shape(host);
     preview(&*host);
+}
+
+/// Demande au serveur, une fois par bloc, si le bloc de la main gauche est un cube plein : le client ne lit pas la
+/// forme d'un bloc qui n'est pas posé (`view::read_full_cube`), et elle décide si la baguette pose ce bloc ou copie la
+/// cible (§7.1). Jusqu'à la réponse, l'aperçu n'annonce rien et le clic droit est laissé au serveur
+/// (`Refusal::Pending`). Une question qui n'est pas partie (pas encore connecté) repart au tick suivant.
+fn ask_shape(host: &mut dyn ClientHost) {
+    let Some(player) = host.local_player() else {
+        return;
+    };
+    let Some(block) = host
+        .living(player.entity())
+        .and_then(|living| living.hand_item(&*host, Hand::Off))
+        .and_then(|held| host.item_block(held.item()))
+    else {
+        return;
+    };
+    let id = block.id(&*host);
+    if view::told(&id).is_some() || client(|c| c.asked.contains(&id)) {
+        return;
+    }
+    if net::ask_shape(host, &id) {
+        client(|c| c.asked.insert(id));
+    }
+}
+
+/// `builderswand:shape` : la réponse du serveur. Le client la retient, et l'aperçu se refait au tick suivant.
+pub fn on_shape(msg: ShapeMsg, _cx: &mut dyn IPayloadContext) -> Result<(), String> {
+    view::tell(msg.block, msg.full);
+    client(|c| c.inputs = None);
+    Ok(())
 }
 
 /// Envoie le mode au serveur s'il ne l'a pas : après un changement, et en arrivant dans un monde, dont le serveur ne
@@ -209,7 +246,7 @@ fn compute(host: &dyn ClientHost, inputs: &Inputs) -> (Vec<Edge>, Vec<Edge>, Opt
     let Some((pos, face, _)) = inputs.target else {
         return text_only(alone);
     };
-    warn_offhand_shape(host, player, inputs.offhand.as_ref(), pos);
+    // Rien à faire ici, ou la forme du bloc de la main gauche n'est pas encore venue du serveur : aucun nombre.
     let Ok(preview) = server::preview(host, player, &inputs.held, pos, face, mode) else {
         return text_only(alone);
     };
@@ -233,31 +270,6 @@ fn compute(host: &dyn ClientHost, inputs: &Inputs) -> (Vec<Edge>, Vec<Edge>, Opt
         outline(&placed)
     };
     (white, red, Some(label))
-}
-
-/// Le client ne lit pas la forme d'un bloc qui n'est pas posé (`block_shape` est du serveur). Un bloc plein tenu en
-/// main gauche y compte donc comme un bloc qui n'est pas plein, refusé (§7.0) : l'aperçu montre la pose de la cible
-/// quand le serveur pose le bloc de la main gauche. Les escaliers et les dalles, qui n'ont pas besoin d'être pleins, ne
-/// sont pas touchés. Manque de l'API, dit une fois par partie.
-fn warn_offhand_shape(host: &dyn ClientHost, player: PlayerRef, offhand: Option<&ItemStack>, at: Pos) {
-    static WARNED: AtomicBool = AtomicBool::new(false);
-    if WARNED.load(Ordering::Relaxed) {
-        return;
-    }
-    let Some((state, level)) = offhand
-        .and_then(|held| host.item_block(held.item()))
-        .and_then(|block| host.block_state_default(block))
-        .zip(player.level(host))
-    else {
-        return;
-    };
-    let family = view::block_info(host, level, state, at).family;
-    let needs_cube = matches!(family, Family::Plain | Family::Leaves | Family::Grassy);
-    if needs_cube && level.block_shape(host, state, at, BlockShapeKind::Collision).is_none() {
-        WARNED.store(true, Ordering::Relaxed);
-        let id = state.block().id(host);
-        diag!("aperçu : la forme de {id} (main gauche) ne se lit pas côté client, compté comme pas plein");
-    }
 }
 
 /// Le nom d'un objet dans la langue du jeu, avec une minuscule au début, comme au milieu d'une phrase : « pierre ».
@@ -334,7 +346,8 @@ fn key_name(host: &dyn ClientHost, id: &str) -> String {
     held.iter().filter(|(on, _)| *on).map(|(_, modifier)| format!("{modifier} + ")).collect::<String>() + &name
 }
 
-/// Le monde se ferme, ou la dimension change : le serveur d'après ne connaît pas le mode, et l'aperçu repart.
+/// Le monde se ferme, ou la dimension change : le serveur d'après ne connaît pas le mode, ni les formes déjà demandées,
+/// et l'aperçu repart.
 pub fn reset() {
     client(|c| {
         c.sent = None;
@@ -342,7 +355,9 @@ pub fn reset() {
         c.white.clear();
         c.red.clear();
         c.label = None;
+        c.asked.clear();
     });
+    view::forget_told();
 }
 
 /// La baguette en main principale pose-t-elle contre le bloc visé (§7) ? La prévision du clic droit (`server::predict`),

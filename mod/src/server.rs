@@ -3,7 +3,7 @@
 // lire : le client s'en sert aussi, pour savoir si la baguette agit et pour l'aperçu.
 
 use crate::engine::{self, Action, BlockInfo, Broken, Face, History, Mode, Placed, Pos, Tier, UndoPlan};
-use crate::net::{ModeMsg, UndoMsg};
+use crate::net::{self, ModeMsg, ShapeMsg, ShapeQuery, UndoMsg};
 use crate::view::{self, OFFHAND_SLOT, ORIENTATION, Sources, WorldView};
 use mod_api::{BlockHit, BlockKey, BlockState, BlockUpdateFlags, EquipmentSlot, Hand, Host, HostBlockStates};
 use mod_api::{IPayloadContext, Identifier, InteractionResult, ItemKey, ItemStack, LevelRef, PlayerRef, ServerHost};
@@ -44,6 +44,28 @@ pub fn on_mode(msg: ModeMsg, cx: &mut dyn IPayloadContext) -> Result<(), String>
     Ok(())
 }
 
+/// `builderswand:shape_query` : le client demande si le bloc `block` est un cube plein. Il ne lit pas la forme d'un bloc
+/// qui n'est pas posé, et elle décide si le bloc de sa main gauche est un bloc de construction (§7.0, §7.1). La réponse,
+/// `builderswand:shape`, vient de la même lecture que celle de la pose (`view::read_full_cube`), dans le monde du joueur.
+/// Un bloc inconnu, ou une forme que le jeu ne dit pas, n'a pas de réponse.
+pub fn on_shape_query(msg: ShapeQuery, cx: &mut dyn IPayloadContext) -> Result<(), String> {
+    let player = cx.player().map_err(|e| format!("{e:?}"))?;
+    let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+    match shape_of(&*host, player, &msg.block) {
+        Some(full) => net::answer_shape(cx, &ShapeMsg { block: msg.block, full }),
+        None => diag!("forme de {} illisible : pas de réponse au client", msg.block),
+    }
+    Ok(())
+}
+
+/// La forme de collision de l'état par défaut du bloc `id` est-elle un cube plein, lue là où est `player` ?
+fn shape_of(host: &dyn Host, player: PlayerRef, id: &str) -> Option<bool> {
+    let state = host.block_key(id).and_then(|block| host.block_state_default(block))?;
+    let level = player.level(host)?;
+    let at = player.entity().position(host)?.map(|v| v.floor() as i32);
+    view::read_full_cube(host, level, state, at)
+}
+
 /// `builderswand:undo` : un appui sur U (§9).
 pub fn on_undo(_msg: UndoMsg, cx: &mut dyn IPayloadContext) -> Result<(), String> {
     let player = cx.player().map_err(|e| format!("{e:?}"))?;
@@ -73,6 +95,9 @@ pub enum Refusal {
     Worn,
     /// Pas une baguette, cible refusée, aucun objet qui pose le bloc, rien à payer, ou aucune case.
     Nothing,
+    /// Sur le client : la forme du bloc de la main gauche, qui décide du bloc posé, n'est pas encore venue du serveur
+    /// (`view::told`). On ne sait pas ce que la baguette fera.
+    Pending,
 }
 
 /// Ce qu'un coup de baguette posera, calculé sans rien changer.
@@ -142,27 +167,46 @@ struct Pick {
 }
 
 /// Le bloc à poser contre la face `face` du bloc `pos`, l'objet qui le paie et combien de cases le joueur peut payer.
-/// `None` quand la baguette ne pose rien ici : cible refusée, aucun objet qui pose le bloc.
-fn pick(host: &dyn Host, player: PlayerRef, view: &WorldView, pos: Pos, face: Face, tier: Tier, creative: bool) -> Option<Pick> {
+/// `Nothing` quand la baguette ne pose rien ici : cible refusée, aucun objet qui pose le bloc. `Pending` sur le client,
+/// tant que la forme du bloc de la main gauche n'est pas venue du serveur, quand elle décide du bloc posé.
+fn pick(host: &dyn Host, player: PlayerRef, view: &WorldView, pos: Pos, face: Face, tier: Tier, creative: bool) -> Result<Pick, Refusal> {
     let level = view.level;
     let front = add(pos, face.normal());
-    let target = view.info(pos)?;
-    let offhand = host
+    let target = view.info(pos).ok_or(Refusal::Nothing)?;
+    let offhand_state = host
         .living(player.entity())
         .and_then(|living| living.hand_item(host, Hand::Off))
         .and_then(|held| host.item_block(held.item()))
-        .and_then(|block| host.block_state_default(block))
-        .map(|state| view::block_info(host, level, state, front));
+        .and_then(|block| host.block_state_default(block));
+    let mut offhand = None;
+    if let Some(state) = offhand_state {
+        // Le client ne lit pas la forme d'un bloc qui n'est pas posé : le serveur la lui dit (`view::full_cube`). Tant
+        // qu'elle n'est pas venue, et si elle décide entre ce bloc et la cible (§7.1) : un bloc qui serait un bloc de
+        // construction en cube plein, mais pas autrement (pierre, planches, mais pas un escalier), la baguette n'annonce
+        // rien.
+        let shape = view::full_cube(host, level, state, front);
+        let held = view::describe(host, state, shape.unwrap_or(false));
+        let if_full = BlockInfo { full_cube: true, ..held.clone() };
+        if shape.is_none()
+            && engine::is_building_block(&target)
+            && !engine::is_building_block(&held)
+            && engine::is_building_block(&if_full)
+        {
+            return Err(Refusal::Pending);
+        }
+        offhand = Some(held);
+    }
     let sources = Sources::of(host, player);
-    let choice = engine::choose(&target, offhand.as_ref(), &|item| creative || sources.count(item) > 0)?;
+    let choice =
+        engine::choose(&target, offhand.as_ref(), &|item| creative || sources.count(item) > 0).ok_or(Refusal::Nothing)?;
     // L'objet qui pose vraiment le bloc (§7.1) : sans lui, la cible est refusée.
-    let block = host.block_key(&choice.block)?;
-    let key = host.block_item(block).filter(|&item| host.item_block(item) == Some(block))?;
+    let block = host.block_key(&choice.block).ok_or(Refusal::Nothing)?;
+    let key = host.block_item(block).filter(|&item| host.item_block(item) == Some(block)).ok_or(Refusal::Nothing)?;
     let item = key.id(host);
-    let default = host.block_state_default(block)?;
+    let default = host.block_state_default(block).ok_or(Refusal::Nothing)?;
     let placed = view::block_info(host, level, default, front);
     let affordable = (!creative).then(|| engine::affordable(choice.cost, sources.count(&item), tier.per_use()));
-    Some(Pick { target, placed, block, item, key, cost: choice.cost, affordable })
+    Ok(Pick { target, placed, block, item, key, cost: choice.cost, affordable })
 }
 
 /// Le coup de baguette de `player`, `stack` en main principale, sur la face `face` du bloc `pos` : quel bloc,
@@ -180,7 +224,7 @@ pub fn plan(
 ) -> Result<Plan, Refusal> {
     let (tier, creative, durability) = wand(host, player, stack)?;
     let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
-    let pick = pick(host, player, &view, pos, face, tier, creative).ok_or(Refusal::Nothing)?;
+    let pick = pick(host, player, &view, pos, face, tier, creative)?;
     let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, pick.affordable).min(cap));
     if cells.is_empty() {
         return Err(Refusal::Nothing);
@@ -191,11 +235,13 @@ pub fn plan(
 
 /// Le client : la baguette agit-elle, dans le mode `mode` que le client affiche ? Un succès balance le bras et garde
 /// le clic pour elle, sinon le clic continue (la main gauche, par exemple). Le serveur refait tout le calcul avec le
-/// mode que le client lui a envoyé (§5).
+/// mode que le client lui a envoyé (§5). Tant que la forme du bloc de la main gauche n'est pas venue du serveur, le clic
+/// est gardé sans balancer le bras : il part au serveur, qui décide, et la main gauche ne tente pas aussi sa pose.
 pub fn predict(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> InteractionResult {
     match plan(host, player, stack, pos, face, mode, 1) {
         Ok(_) => InteractionResult::Success,
-        Err(_) => InteractionResult::Pass,
+        Err(Refusal::Pending) => InteractionResult::Consume,
+        Err(Refusal::Worn | Refusal::Nothing) => InteractionResult::Pass,
     }
 }
 
@@ -214,11 +260,15 @@ pub struct Preview {
 }
 
 /// L'aperçu du coup de `player`, `stack` en main principale, sur la face `face` du bloc `pos`, dans le mode `mode`.
-/// `Nothing` quand la baguette ne fait rien de ce bloc, ni pose ni casse.
+/// `Nothing` quand la baguette ne fait rien de ce bloc, ni pose ni casse. `Pending` tant que la forme du bloc de la
+/// main gauche n'est pas venue du serveur : l'aperçu n'annonce pas un nombre qui pourrait être faux.
 pub fn preview(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> Result<Preview, Refusal> {
     let (tier, creative, durability) = wand(host, player, stack)?;
     let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
-    let pick = pick(host, player, &view, pos, face, tier, creative);
+    let pick = match pick(host, player, &view, pos, face, tier, creative) {
+        Err(Refusal::Pending) => return Err(Refusal::Pending),
+        pick => pick.ok(),
+    };
     let breaks = breaking(host, &view, pos, tier).is_ok();
     // Les limites de §6.4 : la casse ne se paie pas, la pose oui.
     let place_limit = pick.as_ref().map(|pick| engine::limit(tier, durability, pick.affordable));
@@ -251,6 +301,11 @@ pub fn on_use_on(
             return InteractionResult::Pass;
         }
         Err(Refusal::Nothing) => return InteractionResult::Pass,
+        // Le serveur lit les formes : seulement si le jeu ne dit pas celle du bloc de la main gauche.
+        Err(Refusal::Pending) => {
+            diag!("forme du bloc de la main gauche illisible : rien n'est posé");
+            return InteractionResult::Pass;
+        }
     };
     let look = player.entity().rotation(&*host).map_or(Face::South, |[yaw, _]| look(yaw));
     // Le point visé est-il dans la moitié haute du bloc ? Il oriente les escaliers et les dalles posés de côté.
@@ -416,7 +471,7 @@ pub fn on_left_click(host: &mut dyn ServerHost, player: PlayerRef, pos: Pos, fac
             worn(host, player);
             return false;
         }
-        Err(Refusal::Nothing) => return false,
+        Err(Refusal::Nothing | Refusal::Pending) => return false,
     };
     let level = plan.level;
     // En créatif, comme en vanilla : ni butin ni usure (§8.1).

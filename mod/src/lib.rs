@@ -9,7 +9,8 @@
 //!   l'annulation.
 //! - `client.rs` : les touches, le mode, l'appui sur U, l'aperçu (contours et texte sous le viseur), l'infobulle,
 //!   et ce que la baguette fera du bloc visé, vu du client.
-//! - `net.rs` : les deux messages du client au serveur, le mode et l'annulation.
+//! - `net.rs` : les messages : le mode et l'annulation, du client au serveur, et la forme d'un bloc, que le client
+//!   demande au serveur.
 
 /// Un diagnostic sur la sortie d'erreur du jeu. Le SDK ne passe pas de journal aux mods, et le
 /// `log` de crates.io serait une autre copie du crate, sans logger branché. Dans le `.hmod`

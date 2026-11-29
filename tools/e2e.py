@@ -565,6 +565,45 @@ def place_hold_no_repeat():
     no_panic()
 
 
+@scenario
+def place_offhand_full_block():
+    """Une pierre, bloc plein, en main gauche ; un sol 5×5 de pierres taillées, dont le joueur n'a aucune. Le serveur pose
+    25 pierres, payées par la main gauche (§7.1). Le client le prévoit aussi : il ne lit pas la forme d'un bloc qui n'est
+    pas posé, le serveur la lui dit.
+    - Le clic droit du client n'est pas `Pass` : il ne tente pas en plus la pose à la main du bloc de la main gauche, et on
+      n'entend qu'un son de pose, celui de la baguette.
+    - L'aperçu : preview_offhand (pierre en main gauche) et preview_offhand_control (le même sol, 64 pierres taillées
+      dans l'inventaire, rien en main gauche) doivent montrer le même texte, « Sans verrou · pose 25 · casse 25 », et les
+      mêmes contours : leurs pixels blancs purs (le texte, les contours blancs) sont les mêmes. Les captures se lisent
+      aussi à la main."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    ctl("command", "item replace entity @s inventory.0 with minecraft:stone_bricks 64")
+    ctl("fill", 18, 201, 12, 22, 201, 16, "stone_bricks")
+    ctl("wait", 3)
+    ctl("look-at", "block", 20, 201, 14, "up")
+    shot_clean("preview_offhand_control")
+    ctl("command", "clear @s minecraft:stone_bricks")
+    offhand("minecraft:stone", 64)
+    shot("preview_offhand")
+    control, seen = white_pixels("preview_offhand_control"), white_pixels("preview_offhand")
+    before = heard(STONE_PLACE)
+    wand_click(20, 201, 14, "up")
+    sounds = heard(STONE_PLACE) - before
+    layer = count(18, 202, 12, 22, 202, 16)
+    check(layer == {"stone": 25}, f"couche : {layer}")
+    check(count(10, 202, 5, 30, 210, 25) == {"stone": 25}, f"posé ailleurs : {count(10, 202, 5, 30, 210, 25)}")
+    check(item_count("minecraft:stone") == 39, f"pierres restantes : {item_count('minecraft:stone')} au lieu de 39")
+    check(held().get("durability_left") == 225, f"durabilité : {held()}")
+    check(sounds == 1, f"{sounds} sons de pose au lieu d'un : le client a aussi tenté la pose de la main gauche (Pass)")
+    check(
+        len(control) > 100 and seen == control,
+        f"l'aperçu diffère de celui du contrôle : {len(seen)} pixels blancs contre {len(control)}, "
+        f"{len(seen ^ control)} différents (lire preview_offhand et preview_offhand_control)",
+    )
+    no_panic()
+
+
 # --- Casse au clic gauche (§8) ----------------------------------------------------------------
 # La même arène : le joueur en (20.5, 201, 10.5), le sol de pierre de l'arène en y = 200 (41 × 41), et les blocs à
 # casser posés dessus, en y = 201.
@@ -1245,6 +1284,24 @@ def shot(name: str) -> None:
     SHOTS.mkdir(exist_ok=True)
     ctl("wait", 4)
     ctl("screenshot", SHOTS / f"{name}.png")
+
+
+def white_pixels(name: str) -> set:
+    """Les pixels blanc pur de la capture `name`, au milieu de l'écran (la moitié du milieu en largeur, du tiers aux trois
+    quarts de la hauteur) : le texte sous le viseur et les contours blancs. Les blocs de l'arène n'ont pas de blanc pur ;
+    le haut du ciel, les notifications, les barres de vie et d'objets et les deux mains sont hors de la zone."""
+    from PIL import Image  # seulement pour les scénarios qui comparent deux captures
+
+    with Image.open(SHOTS / f"{name}.png") as image:
+        rgb = image.convert("RGB")
+    width, height = rgb.size
+    pixels = rgb.load()
+    return {
+        (x, y)
+        for x in range(width // 4, 3 * width // 4)
+        for y in range(height // 3, 3 * height // 4)
+        if pixels[x, y] == (255, 255, 255)
+    }
 
 
 @scenario

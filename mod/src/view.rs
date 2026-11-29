@@ -1,12 +1,14 @@
 // Le monde tel que le moteur le voit (§6.2, §7.0, §7.3, §8.2), lu par l'API du même côté que l'appel : le monde du
-// client pour l'aperçu, celui du serveur pour la pose et la casse. Et les piles qui paient une pose (§7.4).
+// client pour l'aperçu, celui du serveur pour la pose et la casse, avec ce que le serveur dit au client de la forme
+// des blocs qu'il ne lit pas. Et les piles qui paient une pose (§7.4).
 
 use crate::engine::{self, AboveInfo, BlockInfo, Face, Family, LayerView, NeighbourInfo, Placed, Pos, Tier, UndoView};
 use mod_api::{BlockFace, BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, Identifier, ItemStack};
 use mod_api::SupportType;
 use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 
 const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
 /// Les seules entités qui n'empêchent pas une pose : les objets au sol et les orbes d'XP (§7.3).
@@ -50,11 +52,56 @@ pub fn props_of(host: &dyn Host, state: BlockState) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Ce que le moteur sait d'un état de bloc (§7.0). `pos` sert à lire sa forme : sur le serveur, celle de l'état
-/// lui-même (`LevelRef::block_shape`). Le client ne lit pas les formes : un état qui est vraiment en `pos` y
-/// est jugé par ses boîtes de collision dans le monde, et tout autre état (l'objet de la main gauche) compte
-/// comme un bloc qui n'est pas un cube plein. C'est un aperçu : le serveur décide.
+/// Ce que le serveur a dit au client de la forme des blocs (`builderswand:shape`), par id : un cube plein ou non. Le
+/// client ne lit pas la forme d'un bloc qui n'est pas posé (`read_full_cube`), le serveur si.
+static TOLD: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+
+fn told_map() -> std::sync::MutexGuard<'static, BTreeMap<String, bool>> {
+    TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Le client retient ce que le serveur dit de la forme du bloc `block`.
+pub fn tell(block: String, full: bool) {
+    told_map().insert(block, full);
+}
+
+/// Ce que le serveur a dit de la forme du bloc `block` (`minecraft:stone`), `None` s'il ne l'a pas dit.
+pub fn told(block: &str) -> Option<bool> {
+    told_map().get(block).copied()
+}
+
+/// Le client oublie ce que le serveur a dit : un autre monde, peut-être un autre serveur.
+pub fn forget_told() {
+    told_map().clear();
+}
+
+/// Ce que le jeu dit de la forme de collision de `state` en `pos` : un cube plein ou non. Sur le serveur, celle de
+/// l'état lui-même (`LevelRef::block_shape`). Le client ne lit pas les formes : un état qui est vraiment en `pos` y est
+/// jugé par ses boîtes de collision dans le monde, et tout autre état (l'objet de la main gauche) n'a pas de réponse.
+pub fn read_full_cube(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos) -> Option<bool> {
+    match level.block_shape(host, state, pos, BlockShapeKind::Collision) {
+        Some(boxes) => Some(boxes == [FULL]),
+        None if level.block_state(host, pos) == Some(state) => {
+            Some(level.collision_boxes(host, cell(pos)).is_some_and(|boxes| boxes.contains(&cell(pos))))
+        }
+        None => None,
+    }
+}
+
+/// La forme de `state` en `pos` est-elle un cube plein : `read_full_cube`, ou à défaut ce que le serveur en a dit
+/// (`told`). `None` sur le client, pour un état qui n'est pas posé en `pos`, tant que le serveur ne l'a pas dit.
+pub fn full_cube(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos) -> Option<bool> {
+    read_full_cube(host, level, state, pos).or_else(|| told(&state.block().id(host)))
+}
+
+/// Ce que le moteur sait d'un état de bloc (§7.0). `pos` sert à lire sa forme (`full_cube`). Une forme que le client
+/// ne sait pas encore compte comme un bloc qui n'est pas un cube plein. C'est un aperçu : le serveur décide.
 pub fn block_info(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos) -> BlockInfo {
+    describe(host, state, full_cube(host, level, state, pos).unwrap_or(false))
+}
+
+/// Ce que le moteur sait de l'état `state`, dont la forme est `full_cube`.
+pub fn describe(host: &dyn Host, state: BlockState, full_cube: bool) -> BlockInfo {
     let block = state.block();
     let id = block.id(host);
     let props = props_of(host, state);
@@ -71,13 +118,6 @@ pub fn block_info(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos)
         Family::Grassy
     } else {
         Family::Plain
-    };
-    let full_cube = match level.block_shape(host, state, pos, BlockShapeKind::Collision) {
-        Some(boxes) => boxes == [FULL],
-        None if level.block_state(host, pos) == Some(state) => level
-            .collision_boxes(host, cell(pos))
-            .is_some_and(|boxes| boxes.contains(&cell(pos))),
-        None => false,
     };
     let has_block_entity = host.block_states().has_block_entity(state).unwrap_or(true);
     BlockInfo { id, props, full_cube, family, has_block_entity }
