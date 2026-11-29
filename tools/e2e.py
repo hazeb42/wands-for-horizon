@@ -1287,9 +1287,11 @@ def shot(name: str) -> None:
 
 
 def white_pixels(name: str) -> set:
-    """Les pixels blanc pur de la capture `name`, au milieu de l'écran (la moitié du milieu en largeur, du tiers aux trois
-    quarts de la hauteur) : le texte sous le viseur et les contours blancs. Les blocs de l'arène n'ont pas de blanc pur ;
-    le haut du ciel, les notifications, les barres de vie et d'objets et les deux mains sont hors de la zone."""
+    """Les pixels blanc pur de la capture `name`, au milieu de l'écran (la moitié du milieu en largeur, de 45 % aux trois
+    quarts de la hauteur) : le texte sous le viseur et les contours blancs. Derrière, seulement l'arène, qui ne bouge pas,
+    et dont les blocs n'ont pas de blanc pur. Le ciel et l'horizon, où le terrain lointain se charge encore (le bord
+    adouci d'un contour qui le croise change d'une image à l'autre), les notifications, les barres de vie et d'objets et
+    les deux mains sont hors de la zone."""
     from PIL import Image  # seulement pour les scénarios qui comparent deux captures
 
     with Image.open(SHOTS / f"{name}.png") as image:
@@ -1299,7 +1301,7 @@ def white_pixels(name: str) -> set:
     return {
         (x, y)
         for x in range(width // 4, 3 * width // 4)
-        for y in range(height // 3, 3 * height // 4)
+        for y in range(height * 9 // 20, 3 * height // 4)
         if pixels[x, y] == (255, 255, 255)
     }
 
