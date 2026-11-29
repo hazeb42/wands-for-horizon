@@ -712,14 +712,15 @@ fn give(host: &mut dyn ServerHost, player: PlayerRef, stack: ItemStack) {
 /// Le délai avant de ramasser un objet posé aux pieds du joueur : celui du butin d'un bloc dans vanilla.
 const PICKUP_DELAY: u32 = 10;
 
-/// Pose `stack` au sol, aux pieds de `player`.
+/// Pose `stack` au sol, aux pieds de `player` (§8.3), sans élan : `spawn_item` lui donnerait la petite vitesse au hasard
+/// de vanilla, qui l'emmène jusqu'à un bloc plus loin.
 fn drop_at_feet(host: &mut dyn ServerHost, player: PlayerRef, stack: ItemStack) {
     let count = stack.count();
     let Some((level, [x, y, z])) = player.level(&*host).zip(player.entity().position(&*host)) else {
         diag!("{count} objets perdus : le joueur n'est plus là");
         return;
     };
-    match level.spawn_item(host, x, y, z, stack, PICKUP_DELAY) {
+    match level.spawn_item_with_motion(host, x, y, z, stack, [0.0; 3], PICKUP_DELAY) {
         Ok(Some(_)) => {}
         other => diag!("{count} objets perdus : {other:?}"),
     }
