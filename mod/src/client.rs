@@ -1,6 +1,6 @@
 // La moitié client de Builder's Wand : les touches (§5), le mode du joueur et son envoi au serveur, l'appui sur U
 // (§9), l'aperçu du bloc visé avec ses contours et son texte (§10), et l'infobulle des baguettes. Et ce que la
-// baguette fera du bloc visé, pour que le clic gauche garde la main quand elle casse (§8.1).
+// baguette fera du bloc visé, pour qu'un appui maintenu ne recommence pas un coup (§8.1).
 
 use crate::engine::{self, Edge, Face, Family, Mode, Pos, Tier, Wheel};
 use crate::server::{self, Refusal};
@@ -343,6 +343,19 @@ pub fn reset() {
         c.red.clear();
         c.label = None;
     });
+}
+
+/// La baguette en main principale pose-t-elle contre le bloc visé (§7) ? La prévision du clic droit (`server::predict`),
+/// avec le monde du client et le mode qu'il affiche : vrai quand elle garde le clic, ce qu'un appui maintenu ne doit pas
+/// refaire. Le serveur refait tout le calcul au clic.
+pub fn wand_places_here(host: &dyn ClientHost) -> bool {
+    let Some(CrosshairTarget::Block { pos, hit, .. }) = host.crosshair_target() else {
+        return false;
+    };
+    let (Some(face), Some((player, stack))) = (Face::from_normal(hit.face), held_wand(host)) else {
+        return false;
+    };
+    server::predict(host, player, &stack, [pos.x, pos.y, pos.z], face, mode()).consumes_action()
 }
 
 /// La baguette en main principale casse-t-elle le bloc visé (§8.1) ? La même règle que le serveur (`plan_break`),

@@ -100,18 +100,25 @@ impl Hooks for BuilderWand {
         if server::on_left_click(host, player, event.pos, face) { Flow::Cancel } else { Flow::Continue }
     }
 
-    /// Le bouton d'attaque, côté client. Quand la baguette casse le bloc visé, la pression passe une fois (le serveur
-    /// casse la couche) et l'appui maintenu est annulé, sans balancer le bras : ni barre de progression, ni
-    /// répétition. Sinon rien n'est annulé : c'est le minage à la main (§8.1).
+    /// Les boutons d'attaque et d'utilisation, côté client : un coup par pression. Quand la baguette casse le bloc visé
+    /// (attaque) ou pose contre lui (utilisation, en main principale), la pression passe une fois (le serveur fait le
+    /// coup) et l'appui maintenu est annulé, sans balancer le bras : ni barre de progression, ni couche répétée tous les
+    /// 4 ticks. Sinon rien n'est annulé : le minage à la main (§8.1), ou l'utilisation maintenue de vanilla (la main
+    /// gauche, par exemple).
     fn interaction_key_mapping_triggered(
         &self,
         host: &mut dyn ClientHost,
         event: &mut InteractionKeyMappingTriggeredEvent,
     ) -> Flow {
-        if event.key == InteractionKey::Attack
-            && event.attempt == InteractionAttempt::Held
-            && client::wand_breaks_here(&*host)
-        {
+        if event.attempt != InteractionAttempt::Held {
+            return Flow::Continue;
+        }
+        let wand_acts = match event.key {
+            InteractionKey::Attack => client::wand_breaks_here(&*host),
+            InteractionKey::Use => event.hand == Hand::Main && client::wand_places_here(&*host),
+            _ => false,
+        };
+        if wand_acts {
             event.swing_hand = false;
             return Flow::Cancel;
         }

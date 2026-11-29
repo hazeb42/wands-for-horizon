@@ -268,6 +268,21 @@ def wand_click(x: int, y: int, z: int, face: str | None = None) -> None:
     ctl("wait", 4)
 
 
+def hold_use(x: int, y: int, z: int, face: str, ticks: int) -> dict:
+    """Vise une face du bloc et maintient le bouton droit `ticks` ticks. Rend l'état du client juste avant de relâcher
+    (`looking_at` : le bloc visé)."""
+    ctl("wait", 3)
+    ctl("look-at", "block", x, y, z, face)
+    ctl("mouse", "right", "down")
+    try:
+        ctl("wait", ticks)
+        state = ctl_json("state")
+    finally:
+        ctl("mouse", "right", "up")
+    ctl("wait", 4)
+    return state
+
+
 def held() -> dict:
     """La pile de la main principale, avec `durability_left` pour une baguette usable."""
     return ctl_json("inventory")["held"]
@@ -522,6 +537,31 @@ def torch_target_refused():
     wand_click(20, 201, 12)
     check(count(10, 201, 5, 30, 210, 25) == {"torch": 1}, f"posé : {count(10, 201, 5, 30, 210, 25)}")
     check(item_count("minecraft:torch") == 64, f"torches restantes : {item_count('minecraft:torch')}")
+    no_panic()
+
+
+@scenario
+def place_hold_no_repeat():
+    """Le bouton droit maintenu 2 s sur le dessus d'un sol 5×5 ne pose qu'une couche : 25 pierres payées, 25 points
+    d'usure. Le viseur passe alors sur la couche posée, que la baguette prolongerait, mais l'appui maintenu ne recommence
+    pas : un coup par appui, comme la casse (§8.1). Un nouveau clic, lui, pose."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:stone", 64)
+    floor_5x5()
+    state = hold_use(20, 201, 14, "up", 40)
+    layer = count(18, 202, 12, 22, 202, 16)
+    placed = count(10, 202, 5, 30, 220, 25)
+    aimed = (state["looking_at"].get("block") or {}).get("pos")
+    check(layer == {"stone": 25}, f"couche : {layer}")
+    check(placed == {"stone": 25}, f"posé en tout : {placed} au lieu d'une couche de 25 pierres")
+    check(item_count("minecraft:stone") == 39, f"pierres restantes : {item_count('minecraft:stone')} au lieu de 39")
+    check(held().get("durability_left") == 225, f"durabilité : {held()} (225 pour une couche)")
+    check(aimed is not None and aimed[1] == 202, f"le viseur n'est pas sur la couche posée : {aimed}")
+    ctl("mouse", "right", "click")
+    ctl("wait", 4)
+    after = count(10, 202, 5, 30, 220, 25).get("stone", 0)
+    check(after > 25, f"un nouveau clic ne pose rien : {after} pierres posées")
     no_panic()
 
 

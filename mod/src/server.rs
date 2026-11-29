@@ -166,12 +166,22 @@ fn pick(host: &dyn Host, player: PlayerRef, view: &WorldView, pos: Pos, face: Fa
 }
 
 /// Le coup de baguette de `player`, `stack` en main principale, sur la face `face` du bloc `pos` : quel bloc,
-/// quel objet, et quelles cases (§6, §7.0 à §7.4). Ne change rien ; lu des deux côtés.
-pub fn plan(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> Result<Plan, Refusal> {
+/// quel objet, et quelles cases (§6, §7.0 à §7.4), au plus `cap` en plus de la limite de la baguette. Ne change rien ;
+/// lu des deux côtés. Le client, qui veut seulement savoir si la baguette pose, passe 1 : la couche n'est jamais vide
+/// quand le bloc visé y entre.
+pub fn plan(
+    host: &dyn Host,
+    player: PlayerRef,
+    stack: &ItemStack,
+    pos: Pos,
+    face: Face,
+    mode: Mode,
+    cap: usize,
+) -> Result<Plan, Refusal> {
     let (tier, creative, durability) = wand(host, player, stack)?;
     let view = WorldView::of_player(host, player, pos).ok_or(Refusal::Nothing)?;
     let pick = pick(host, player, &view, pos, face, tier, creative).ok_or(Refusal::Nothing)?;
-    let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, pick.affordable));
+    let cells = engine::layer(&view, pos, face, mode, engine::limit(tier, durability, pick.affordable).min(cap));
     if cells.is_empty() {
         return Err(Refusal::Nothing);
     }
@@ -183,7 +193,7 @@ pub fn plan(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, fac
 /// le clic pour elle, sinon le clic continue (la main gauche, par exemple). Le serveur refait tout le calcul avec le
 /// mode que le client lui a envoyé (§5).
 pub fn predict(host: &dyn Host, player: PlayerRef, stack: &ItemStack, pos: Pos, face: Face, mode: Mode) -> InteractionResult {
-    match plan(host, player, stack, pos, face, mode) {
+    match plan(host, player, stack, pos, face, mode, 1) {
         Ok(_) => InteractionResult::Success,
         Err(_) => InteractionResult::Pass,
     }
@@ -234,7 +244,7 @@ pub fn on_use_on(
     face: Face,
     hit: BlockHit,
 ) -> InteractionResult {
-    let plan = match plan(&*host, player, stack, pos, face, mode(player.uuid())) {
+    let plan = match plan(&*host, player, stack, pos, face, mode(player.uuid()), usize::MAX) {
         Ok(plan) => plan,
         Err(Refusal::Worn) => {
             worn(host, player);
