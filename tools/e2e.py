@@ -33,6 +33,10 @@ def check(condition, message) -> None:
         raise AssertionError(message)
 
 
+class Skip(Exception):
+    """Un scénario qui ne peut pas tourner dans ce jeu de test : `main` l'écrit « SKIP », sans le compter en échec."""
+
+
 def count(x1, y1, z1, x2, y2, z2) -> dict:
     """Les blocs non-air d'une boîte, par id sans `minecraft:`."""
     reply = ctl_json("blocks", x1, y1, z1, x2, y2, z2)
@@ -77,6 +81,11 @@ def hold(item: str) -> None:
     ctl("select", 1)
     ctl("command", f"item replace entity @s hotbar.0 with {item}")
     ctl("wait", 2)
+
+
+def with_ultimine() -> bool:
+    """Le jeu de test charge-t-il Ultimine aussi (`E2E_ULTIMINE`) ? Il prend alors `²` et la molette sans baguette."""
+    return bool(os.environ.get("E2E_ULTIMINE"))
 
 
 def no_panic() -> None:
@@ -1092,7 +1101,8 @@ def wheel_notch(steps: int) -> int:
 @scenario
 def mode_wheel():
     """`²` maintenue, baguette en main, la molette change de mode (§5) : un cran vers le bas donne le mode suivant, un
-    cran vers le haut le précédent, et la barre d'objets ne défile pas. Une pierre en main, elle défile."""
+    cran vers le haut le précédent, et la barre d'objets ne défile pas. Une pierre en main, elle défile (sauf avec Ultimine,
+    pour qui `²` et la molette restent la forme)."""
     reset_arena("creative")
     hold("builderswand:iron_wand")
     try:
@@ -1103,6 +1113,8 @@ def mode_wheel():
         up = server_mode()
         hold("minecraft:stone")
         selected_stone = wheel_notch(-1)
+        if with_ultimine():
+            wheel_notch(1)  # `²` et la molette sont à Ultimine avec une pierre : un cran de retour lui rend sa forme
         hold("builderswand:iron_wand")
         after_stone = server_mode()
     finally:
@@ -1111,7 +1123,9 @@ def mode_wheel():
     check(down == "Nord-Sud", f"un cran vers le bas : {down} au lieu de Nord-Sud")
     check(up == "Sans verrou", f"un cran vers le haut : {up} au lieu de Sans verrou")
     check(selected_down == 1 and selected_up == 1, f"la barre d'objets a défilé : cases {selected_down}, {selected_up}")
-    check(selected_stone == 2, f"une pierre en main, la barre n'a pas défilé : case {selected_stone}")
+    # Une pierre en main, la molette est au jeu (la barre défile), ou à Ultimine s'il est chargé (elle ne défile pas).
+    expected = 1 if with_ultimine() else 2
+    check(selected_stone == expected, f"une pierre en main : case {selected_stone} au lieu de {expected}")
     check(after_stone == "Sans verrou", f"une pierre en main, le mode a changé : {after_stone}")
     no_panic()
 
@@ -1621,6 +1635,89 @@ def place_fence_patch():
     no_panic()
 
 
+# --- Ultimine (§5) ----------------------------------------------------------------------------
+# Les deux mods se partagent `²` (touche `wheel` de Builder's Wand, touche d'Ultimine, même défaut). Ces scénarios
+# demandent le jeu de test avec Ultimine : `E2E_ULTIMINE=<ultimine.hmod> tools/test_instance.sh play`. Ultimine ne
+# fait rien avec une baguette en main principale ; avec tout autre objet, il agit comme seul.
+
+
+def need_ultimine() -> None:
+    if not with_ultimine():
+        raise Skip("E2E_ULTIMINE n'est pas défini : le jeu de test n'a pas Ultimine")
+    _, ids = loaded_mods()
+    check("ultimine" in ids, f"ultimine n'est pas chargé : {ids}")
+
+
+def shot_clean(name: str) -> None:
+    """Une capture après que la discussion s'est effacée (10 s) : les erreurs des commandes de `reset_arena` cachent le
+    texte sous le viseur."""
+    ctl("wait", 220)
+    shot(name)
+
+
+@scenario
+def ultimine_still_works():
+    """Une pioche en fer, `²` maintenue et une ligne de 5 pierres, en survie : les 5 cassent d'un seul minage, comme
+    avant (forme « Libre », celle du départ). Il passe aussi après le suivant, qui tourne la molette `²` : la forme
+    d'Ultimine n'a pas bougé."""
+    need_ultimine()
+    reset_arena("survival")
+    hold("minecraft:iron_pickaxe")
+    ctl("fill", 20, 202, 14, 20, 202, 18, "stone")
+    ctl("key", WHEEL_KEY, "down")
+    try:
+        ctl("wait", 3)
+        ctl("look-at", "block", 20, 202, 14, "north")
+        ctl("wait", 3)
+        shot_clean("ultimine_pickaxe")
+        ctl_json("break", 20, 202, 14, "--timeout", 40)
+        ctl("wait", 3)
+    finally:
+        ctl("key", WHEEL_KEY, "up")
+        ctl("wait", 2)
+    left = count(20, 202, 14, 20, 202, 18)
+    check(left == {}, f"il reste {left} : Ultimine doit casser les 5 pierres")
+    no_panic()
+
+
+@scenario
+def ultimine_inert_with_wand():
+    """Une baguette en main principale et `²` maintenue : Ultimine ne fait rien.
+    - la molette change le mode de la baguette, pas la forme d'Ultimine, et la barre d'objets ne défile pas ;
+    - une rangée de 5 blocs d'obsidienne, minée à la main (en Horizontal, la baguette ne fait rien sur un sol) : seul le
+      bloc visé casse, en créatif où Ultimine casse toute la rangée sinon ;
+    - la capture ultimine_wand : ni texte ni contours d'Ultimine (le texte de la baguette seul est sous le viseur).
+    `diag!` ne dit rien d'un mod wasm : l'absence se lit à ces effets."""
+    need_ultimine()
+    reset_arena("creative")
+    hold("builderswand:iron_wand")
+    try:
+        start = server_mode()
+        selected = wheel_notch(-1)
+        after = server_mode()
+        check(start == "Sans verrou", f"mode de départ : {start}")
+        check(after == "Nord-Sud", f"la molette, `²` maintenue, n'a pas changé le mode de la baguette : {after}")
+        check(selected == 1, f"la barre d'objets a défilé : case {selected}")
+        set_mode("Horizontal")
+        ctl("fill", 20, 201, 12, 20, 201, 16, "obsidian")
+        ctl("key", WHEEL_KEY, "down")
+        try:
+            ctl("wait", 3)
+            ctl("look-at", "block", 20, 201, 14, "up")
+            shot_clean("ultimine_wand")
+            ctl("mouse", "left", "click")
+            ctl("wait", 4)
+        finally:
+            ctl("key", WHEEL_KEY, "up")
+            ctl("wait", 2)
+        row = count(20, 201, 12, 20, 201, 16)
+        check(row == {"obsidian": 4}, f"la rangée d'obsidienne : {row} au lieu de 4 blocs (seul le bloc visé casse)")
+        check(count(20, 201, 14, 20, 201, 14) == {}, "le bloc visé est encore là")
+    finally:
+        restore_mode()
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0
@@ -1628,6 +1725,8 @@ def main() -> int:
         try:
             SCENARIOS[name]()
             print(f"{name} ok")
+        except Skip as why:
+            print(f"{name} SKIP: {why}")
         except Exception as error:  # chaque scénario continue après l'échec d'un autre
             failed += 1
             print(f"{name} FAIL: {error}")
