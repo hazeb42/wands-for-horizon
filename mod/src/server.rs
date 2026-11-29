@@ -276,7 +276,8 @@ pub fn on_use_on(
     let mut placed: Vec<Placed> = Vec::new();
     let mut halves: Vec<(Pos, BlockKey)> = Vec::new();
     let mut sound: Option<BlockState> = None;
-    let pose = Pose { level, block: plan.block, placed: &plan.placed, target: &plan.target };
+    let classes = view::Classes::default();
+    let pose = Pose { level, block: plan.block, placed: &plan.placed, target: &plan.target, classes };
     for &c in &plan.cells[..paid] {
         let at = add(c, face.normal());
         // L'état se calcule juste avant sa pose : la forme d'un escalier voit les escaliers déjà posés par ce coup.
@@ -616,7 +617,8 @@ fn restore(
     // La pose copie l'orientation de sa cible : ici le bloc lui-même, avec celle notée à la casse. Elle a toutes les
     // propriétés d'orientation du bloc : la face, le regard et le point visé passés à `placed_state` ne servent pas.
     let target = BlockInfo { props: orient.to_vec(), ..placed.clone() };
-    let pose = Pose { level, block: key, placed: &placed, target: &target };
+    let classes = view::Classes::default();
+    let pose = Pose { level, block: key, placed: &placed, target: &target, classes };
     let Some((state, _, _)) = placed_state(&*host, &pose, pos, Face::Up, Face::South, false) else {
         diag!("état à remettre introuvable en {pos:?}");
         return false;
@@ -730,6 +732,8 @@ struct Pose<'a> {
     block: BlockKey,
     placed: &'a BlockInfo,
     target: &'a BlockInfo,
+    /// Les tags des voisins déjà lus, pour les connexions d'une barrière, d'une vitre ou d'un muret.
+    classes: view::Classes,
 }
 
 /// L'état à poser dans la case `at` (§7.2), avec l'orientation à noter et la source de liquide qu'elle contenait.
@@ -772,6 +776,16 @@ fn placed_state(
             stair(facing.clockwise()),
         );
         props.push(("shape".to_string(), shape.to_string()));
+    }
+    // Barrière, vitre, muret : les connexions se calculent d'après les voisins et le bloc du dessus, comme à la main ; le
+    // jeu met ensuite à jour les voisins. Un voisin que le jeu ne dit pas : la case n'est pas posée, rien n'est deviné.
+    if pose.placed.family == engine::Family::Connected {
+        let kind = view::connected_kind(host, pose.block)?;
+        let Some((around, above)) = view::surroundings(host, level, &pose.classes, at) else {
+            diag!("voisins de {at:?} illisibles : la case n'est pas posée");
+            return None;
+        };
+        props.extend(engine::connections(kind, around, &above));
     }
     let states = host.block_states();
     let mut state = host.block_state_default(pose.block)?;

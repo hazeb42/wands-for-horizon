@@ -1252,6 +1252,375 @@ def preview_screens():
     no_panic()
 
 
+# --- Barrières, vitres et murets (§7.0, §7.2) -------------------------------------------------
+# Ces blocs ne sont posés que si leurs connexions sont exactement celles d'une pose à la main. Chaque cas bâtit deux
+# scènes identiques, `hand` et `wand`, puis pose la même couche de devant à la main d'un côté (`horizon-ctl place`, un
+# clic droit complet de vanilla, dans l'ordre où la baguette pose) et à la baguette de l'autre. Les deux scènes doivent
+# avoir les mêmes états, case par case : la couche posée, ce qu'elle touche (ses bouts, son support) et ce qui est
+# au-dessus.
+
+FENCE_X = {"hand": 8, "wand": 26}  # x de la case ouest du support, par scène
+FENCE_Z = 20  # z du support ; la couche posée est en z - 1, de y = 201 à 200 + hauteur
+ROW = 5
+# Les familles : le bloc, et ce qu'on met au-dessus de la couche (un muret a besoin de ces cas : sa hauteur et son poteau
+# dépendent du bloc du dessus), par numéro de case, sur la rangée du haut.
+FAMILIES = {
+    "oak_fence": {},
+    "glass_pane": {},
+    "stone_brick_wall": {0: "stone", 1: "oak_slab[type=top]", 2: "oak_fence", 4: "mossy_stone_brick_wall"},
+}
+# Les bouts de la couche (case ouest, case est) et ce qu'on y ajoute : de quoi se joindre ou non, et de l'eau.
+CONTEXTS = {
+    "pierre et portillon": ("stone", "oak_fence_gate[facing=north]", []),
+    "escaliers": ("stone_stairs[facing=east,half=bottom]", "stone_stairs[facing=north,half=bottom]", []),
+    "feuilles et citrouille": ("oak_leaves[persistent=true]", "carved_pumpkin[facing=north]", []),
+    "vitre et muret": ("glass_pane", "cobblestone_wall", []),
+    "barrière du Nether et dalle double": ("nether_brick_fence", "oak_slab[type=double]", []),
+    "eau": ("stone", "air", [(1, 0, "water")]),
+}
+FENCE_HOTBAR = ["builderswand:iron_wand", "oak_fence", "glass_pane", "stone_brick_wall"]
+FENCE_KINDS = ["nether_brick_fence", "iron_bars", "copper_bars", "red_stained_glass_pane", "mud_brick_wall"]
+
+
+def hand_place(x: int, y: int, z: int, item: str) -> None:
+    """Pose `item` en (x, y, z) comme un joueur, par `horizon-ctl place` : le clic droit complet de vanilla."""
+    ctl("place", x, y, z, "--item", item)
+
+
+def layer_order(width: int, height: int, start: tuple[int, int]) -> list[tuple[int, int]]:
+    """L'ordre de la baguette sur un plan `width` × `height` visé en `start` : un parcours en largeur, +X, −X, +Y, −Y
+    (§6.2, `NEIGHBOURS`)."""
+    order, queue = [start], [start]
+    while queue:
+        x, y = queue.pop(0)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            cell = (x + dx, y + dy)
+            if 0 <= cell[0] < width and 0 <= cell[1] < height and cell not in order:
+                order.append(cell)
+                queue.append(cell)
+    return order
+
+
+def fence_scene(side: str, block: str, width: int, height: int, support: str, west: str, east: str, extra: list, above: dict) -> None:
+    """Bâtit la scène `side` : le contexte autour de la couche, puis le support. `support` est `block` (posé à la main, de
+    gauche à droite : ses connexions sont celles d'une pose) ou un bloc plein."""
+    x0 = FENCE_X[side]
+    ctl("fill", x0 - 2, 201, FENCE_Z - 3, x0 + width + 1, 206, FENCE_Z + 1, "air")
+    for y in range(201, 201 + height):
+        ctl("setblock", x0 - 1, y, FENCE_Z - 1, west)
+        ctl("setblock", x0 + width, y, FENCE_Z - 1, east)
+    for dx, dy, extra_block in extra:
+        ctl("setblock", x0 + dx, 201 + dy, FENCE_Z - 1, extra_block)
+    for i, over in above.items():
+        ctl("setblock", x0 + i, 201 + height, FENCE_Z - 1, over)
+    ctl("tp", x0 + width / 2, 201, FENCE_Z - 3 + 0.5)
+    ctl("wait", 3)
+    if support == "row":
+        for i in range(width):
+            hand_place(x0 + i, 201, FENCE_Z, block)
+    else:
+        ctl("fill", x0, 201, FENCE_Z, x0 + width - 1, 200 + height, FENCE_Z, support)
+
+
+def fence_states(x0: int, width: int, height: int) -> dict:
+    """Les états de la scène en x0 : la couche de devant et son support, leurs bouts, et la rangée du dessus."""
+    cells = {}
+    for dx in range(-1, width + 1):
+        for y in range(201, 202 + height):
+            for dz in (-1, 0):
+                cells[(dx, y, dz)] = ctl_json("block", x0 + dx, y, FENCE_Z + dz)["state"]
+    return cells
+
+
+def fence_layer_case(
+    block: str, width: int, height: int, support: str, west: str, east: str, extra: list, above: dict
+) -> None:
+    """La couche de devant d'un support, `width` de large et `height` de haut, posée à la main dans l'ordre de la baguette,
+    puis à la baguette : mêmes états partout. Avec `support = "row"` (une rangée de `block`, `height` vaut 1), la baguette
+    copie le support ; avec un bloc plein, elle pose `block`, tenu en main gauche."""
+    item = block.removeprefix("minecraft:")
+    for side in FENCE_X:
+        fence_scene(side, block, width, height, support, west, east, extra, above)
+    middle = (width // 2, height // 2)
+    order = layer_order(width, height, middle)
+    x0 = FENCE_X["hand"]
+    ctl("tp", x0 + width / 2, 201, FENCE_Z - 3 + 0.5)
+    ctl("wait", 3)
+    for dx, dy in order:
+        hand_place(x0 + dx, 201 + dy, FENCE_Z - 1, item)
+    x0 = FENCE_X["wand"]
+    ctl("tp", x0 + width / 2, 201, FENCE_Z - 3 + 0.5)
+    ctl("select", 1)
+    if support != "row":
+        offhand(f"minecraft:{item}", 1)
+    wand_click(x0 + middle[0], 201 + middle[1], FENCE_Z, "north")
+    hand, wand = fence_states(FENCE_X["hand"], width, height), fence_states(FENCE_X["wand"], width, height)
+    layer = {(dx, 201 + dy, -1): hand[(dx, 201 + dy, -1)] for dx, dy in order}
+    check(all(item in state for state in layer.values()), f"la couche à la main n'est pas posée : {layer}")
+    different = {cell: (hand[cell], wand[cell]) for cell in hand if hand[cell] != wand[cell]}
+    label = f"{block} sur {'sa rangée' if support == 'row' else support} entre {west} et {east}"
+    check(
+        not different,
+        f"{label} : la baguette ne pose pas comme la main :\n"
+        + "\n".join(f"  {cell}\n    main     {a}\n    baguette {b}" for cell, (a, b) in different.items()),
+    )
+    if support != "row":
+        ctl("command", "item replace entity @s weapon.offhand with minecraft:air")
+
+
+@scenario
+def place_fence_row():
+    """Une rangée de barrières en chêne, de vitres et de murets en pierre posée à la baguette a exactement les états d'une
+    rangée posée à la main, case par case (`block`) : entre une pierre et un portillon, contre des escaliers, dans l'eau,
+    et pour les murets sous des blocs qui changent leur hauteur et leur poteau. Les connexions des voisins se mettent à
+    jour comme à la main."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for block, above in FAMILIES.items():
+        for west, east, extra in CONTEXTS.values():
+            fence_layer_case(block, ROW, 1, "row", west, east, extra, above)
+    no_panic()
+
+
+@scenario
+def place_fence_kinds():
+    """Les autres blocs de ces familles se posent comme à la main aussi : la barrière du Nether (qui ne se joint pas aux
+    barrières en bois), les barreaux de fer et de cuivre, une vitre teintée, un muret de brique de boue."""
+    reset_arena("creative")
+    for slot, item in enumerate(["builderswand:iron_wand", *FENCE_KINDS]):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for block in FENCE_KINDS:
+        for context in ("pierre et portillon", "vitre et muret", "barrière du Nether et dalle double"):
+            west, east, extra = CONTEXTS[context]
+            fence_layer_case(block, ROW, 1, "row", west, east, extra, {})
+    no_panic()
+
+
+# Des voisins que le jeu juge à sa façon (`isFaceSturdy` et `isExceptionForConnection`) : pleins ou non, minces, à contenu,
+# exclus. Lus par `LevelRef::block_face_sturdy`, ils doivent donner les mêmes connexions qu'à la main.
+FENCE_NEIGHBOURS = [
+    "chest[facing=north]",
+    "hopper",
+    "cauldron",
+    "farmland",
+    "soul_sand",
+    "snow[layers=8]",
+    "snow[layers=1]",
+    "oak_trapdoor[half=bottom,open=true,facing=north]",
+    "oak_trapdoor[half=top,open=false,facing=north]",
+    "oak_door[half=lower,facing=north]",
+    "oak_slab[type=bottom]",
+    "oak_slab[type=double]",
+    "white_shulker_box",
+    "carved_pumpkin[facing=north]",
+    "melon",
+    "barrier",
+    "glass",
+    "piston[facing=north]",
+    "bell[attachment=floor,facing=north]",
+    "lectern[facing=north]",
+]
+
+
+@scenario
+def place_fence_neighbours():
+    """Une barrière en chêne et un muret posés entre un support de pierre et l'un de ces voisins : mêmes états qu'à la
+    main pour chacun (coffre, trémie, chaudron, terre labourée, sable des âmes, neige, trappe, porte, dalles, shulker,
+    citrouille, pastèque, barrière invisible, verre, piston, cloche, pupitre)."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for block in ("oak_fence", "stone_brick_wall"):
+        for neighbour in FENCE_NEIGHBOURS:
+            fence_layer_case(block, 1, 1, "stone", neighbour, "air", [], {})
+    no_panic()
+
+
+@scenario
+def place_fence_layer():
+    """Une couche de 5 × 3 devant un mur de pierre, posée à la baguette avec le bloc de la main gauche : barrières, vitres
+    et murets ont les mêmes états que posés à la main un à un dans l'ordre de la baguette, case par case. Les murets se
+    superposent : chaque case voit celles posées avant elle, au-dessus et à côté."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for block, above in FAMILIES.items():
+        west, east, extra = CONTEXTS["pierre et portillon"]
+        fence_layer_case(block, ROW, 3, "stone", west, east, extra, above)
+    no_panic()
+
+
+# Ce que le mur voit au-dessus de lui : sa hauteur et son poteau en dépendent, et rien ne les corrige ensuite quand il n'a
+# pour voisins que des blocs pleins (qui ne changent pas) : c'est l'état de la pose qui reste.
+WALL_ABOVE = [
+    "air",
+    "stone",
+    "oak_slab[type=top]",
+    "oak_slab[type=bottom]",
+    "oak_fence",
+    "oak_fence_gate[facing=north]",
+    "stone_stairs[facing=north,half=bottom]",
+    "stone_stairs[facing=north,half=top]",
+    "mossy_stone_brick_wall",
+    "white_carpet",
+    "glass",
+]
+
+
+@scenario
+def place_wall_above():
+    """Un seul muret, posé à la baguette entre deux pierres sous divers blocs : mêmes états qu'à la main. Personne ne corrige
+    ensuite son état (les pierres ne changent pas) : la hauteur de ses côtés et son poteau sont ceux de la pose, calculés
+    d'après le bloc du dessus."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for over in WALL_ABOVE:
+        fence_layer_case("stone_brick_wall", 1, 1, "stone", "stone", "stone", [], {0: over})
+    no_panic()
+
+
+@scenario
+def place_fence_survival():
+    """En survie, une rangée de barrières posée à la baguette est payée en barrières et use la baguette, et U la reprend :
+    même si un voisin posé à la main a changé les connexions du bout (§9 : la forme ne compte pas), les 5 sont retirées
+    et rendues, et la barrière posée à la main reste."""
+    reset_arena("survival")
+    hold("builderswand:iron_wand")
+    give("minecraft:oak_fence", 20)
+    ctl("fill", 18, 201, 13, 22, 201, 13, "oak_fence")
+    wand_click(20, 201, 13, "north")
+    check(count(18, 201, 12, 22, 201, 12) == {"oak_fence": 5}, f"rangée posée : {count(18, 201, 12, 22, 201, 12)}")
+    check(item_count("minecraft:oak_fence") == 15, f"barrières restantes : {item_count('minecraft:oak_fence')} au lieu de 15")
+    check(held().get("durability_left") == 245, f"durabilité : {held()}")
+    ctl("setblock", 23, 201, 12, "oak_fence")
+    ctl("wait", 3)
+    end = ctl_json("block", 22, 201, 12)["state"]
+    check("east=true" in end, f"le bout n'a pas changé de connexion : {end}")
+    message = undo()
+    check(message == "Annulé : 5 blocs", f"barre d'action : {message!r}")
+    check(count(18, 201, 12, 22, 201, 12) == {}, f"après U : {count(18, 201, 12, 22, 201, 12)}")
+    check(ctl_json("block", 23, 201, 12)["state"].startswith("minecraft:oak_fence"), "la barrière posée à la main est partie")
+    check(item_count("minecraft:oak_fence") == 20, f"barrières : {item_count('minecraft:oak_fence')} au lieu de 20")
+    no_panic()
+
+
+@scenario
+def break_fence_undo():
+    """Casser une rangée à la baguette laisse les voisins dans les mêmes états que la casser à la main un bloc à la fois
+    (le portillon, la vitre ou le muret d'à côté, ce qui est au-dessus), et U la remet dans les états d'une pose à la
+    main : barrières en chêne, vitres et murets en pierre."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    for block, above in FAMILIES.items():
+        item = block.removeprefix("minecraft:")
+        for west, east in (("stone", "oak_fence_gate[facing=north]"), ("glass_pane", "cobblestone_wall")):
+            for side in FENCE_X:
+                fence_scene(side, block, ROW, 1, "row", west, east, [], above)
+            # À la main : un bloc à la fois, la main vide (la case 9 de la barre est vide).
+            x0 = FENCE_X["hand"]
+            ctl("tp", x0 + ROW / 2, 201, FENCE_Z - 3 + 0.5)
+            ctl("select", 9)
+            for i in range(ROW):
+                ctl("break", x0 + i, 201, FENCE_Z)
+            # À la baguette : un clic gauche sur la rangée.
+            x0 = FENCE_X["wand"]
+            ctl("tp", x0 + ROW / 2, 201, FENCE_Z - 3 + 0.5)
+            ctl("select", 1)
+            wand_attack(x0 + ROW // 2, 201, FENCE_Z, "north")
+            hand, wand = fence_states(FENCE_X["hand"], ROW, 1), fence_states(FENCE_X["wand"], ROW, 1)
+            label = f"{block} entre {west} et {east}"
+            check(all("air" in hand[(dx, 201, 0)] for dx in range(ROW)), f"{label} : la casse à la main n'a pas tout cassé")
+            different = {cell: (hand[cell], wand[cell]) for cell in hand if hand[cell] != wand[cell]}
+            check(not different, f"{label} : après la casse, la baguette laisse d'autres états : {different}")
+            # U remet la rangée ; à la main, on la repose de gauche à droite.
+            message = undo()
+            check(message == "Annulé : 5 blocs", f"{label} : barre d'action {message!r}")
+            x0 = FENCE_X["hand"]
+            ctl("tp", x0 + ROW / 2, 201, FENCE_Z - 3 + 0.5)
+            ctl("wait", 3)
+            for i in range(ROW):
+                hand_place(x0 + i, 201, FENCE_Z, item)
+            hand, wand = fence_states(FENCE_X["hand"], ROW, 1), fence_states(FENCE_X["wand"], ROW, 1)
+            different = {cell: (hand[cell], wand[cell]) for cell in hand if hand[cell] != wand[cell]}
+            check(not different, f"{label} : après U, la rangée n'a pas les états d'une pose à la main : {different}")
+    no_panic()
+
+
+# Un carré de 3 × 2 sur le dessus d'un socle de pierre : toutes les cases de la couche ont des voisins du coup sur leurs
+# quatre côtés. Le socle est en y = 201, la couche en y = 202, x de x0 + 1 à x0 + 3, z de FENCE_Z - 1 à FENCE_Z.
+PATCH = (3, 2)
+# Au-dessus de la couche (y = 203), par (colonne, rangée) : de quoi changer la hauteur et le poteau des murets.
+PATCH_ABOVE = {(0, 0): "stone", (1, 0): "oak_slab[type=top]", (2, 1): "oak_fence", (1, 1): "stone_brick_wall"}
+
+
+def patch_scene(side: str, west: str, east: str) -> None:
+    x0 = FENCE_X[side]
+    ctl("fill", x0 - 1, 201, FENCE_Z - 3, x0 + 5, 205, FENCE_Z + 2, "air")
+    ctl("fill", x0 + 1, 201, FENCE_Z - 1, x0 + PATCH[0], 201, FENCE_Z - 1 + PATCH[1] - 1, "stone")
+    for dz in range(PATCH[1]):
+        ctl("setblock", x0, 202, FENCE_Z - 1 + dz, west)
+        ctl("setblock", x0 + 1 + PATCH[0], 202, FENCE_Z - 1 + dz, east)
+    for (column, row), over in PATCH_ABOVE.items():
+        ctl("setblock", x0 + 1 + column, 203, FENCE_Z - 1 + row, over)
+
+
+def patch_states(x0: int) -> dict:
+    cells = {}
+    for dx in range(0, PATCH[0] + 2):
+        for y in (202, 203):
+            for dz in range(-1, PATCH[1] + 1):
+                cells[(dx, y, dz)] = ctl_json("block", x0 + dx, y, FENCE_Z + dz)["state"]
+    return cells
+
+
+@scenario
+def place_fence_patch():
+    """Une couche de 3 × 2 posée sur le dessus d'un socle de pierre, avec le bloc de la main gauche (barrière, vitre ou
+    muret) : mêmes états qu'à la main, dans l'ordre de la baguette. Chaque case a des voisines du coup de tous les côtés."""
+    reset_arena("creative")
+    for slot, item in enumerate(FENCE_HOTBAR):
+        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+    ctl("wait", 2)
+    west, east, _ = CONTEXTS["pierre et portillon"]
+    for block in FAMILIES:
+        item = block.removeprefix("minecraft:")
+        for side in FENCE_X:
+            patch_scene(side, west, east)
+        start = (PATCH[0] // 2, 0)
+        order = layer_order(PATCH[0], PATCH[1], start)
+        x0 = FENCE_X["hand"]
+        for column, row in order:
+            # La rangée du fond se pose depuis le sud : les cases de la rangée de devant, déjà posées, boucheraient la vue.
+            ctl("tp", x0 + column + 0.5, 201, FENCE_Z + 2.5 if row else FENCE_Z - 2.5)
+            ctl("wait", 2)
+            hand_place(x0 + 1 + column, 202, FENCE_Z - 1 + row, item)
+        x0 = FENCE_X["wand"]
+        ctl("tp", x0 + 2.5, 201, FENCE_Z - 3 + 0.5)
+        ctl("select", 1)
+        offhand(f"minecraft:{item}", 1)
+        wand_click(x0 + 1 + start[0], 201, FENCE_Z - 1 + start[1], "up")
+        hand, wand = patch_states(FENCE_X["hand"]), patch_states(FENCE_X["wand"])
+        placed = {(1 + c, 202, row - 1): hand[(1 + c, 202, row - 1)] for c, row in order}
+        check(all(item in state for state in placed.values()), f"{block} : la couche à la main n'est pas posée : {placed}")
+        different = {cell: (hand[cell], wand[cell]) for cell in hand if hand[cell] != wand[cell]}
+        check(
+            not different,
+            f"{block} : la baguette ne pose pas comme la main :\n"
+            + "\n".join(f"  {cell}\n    main     {a}\n    baguette {b}" for cell, (a, b) in different.items()),
+        )
+        ctl("command", "item replace entity @s weapon.offhand with minecraft:air")
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0

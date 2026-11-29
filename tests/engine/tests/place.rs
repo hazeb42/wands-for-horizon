@@ -157,19 +157,286 @@ fn building_rule_values_are_checked() {
 }
 
 #[test]
-fn building_rule_connected_waits_for_task_11() {
+fn building_rule_connected() {
     let fence = block(
         "minecraft:oak_fence",
         Family::Connected,
         false,
         &[("north", "false"), ("east", "false"), ("south", "false"), ("west", "false"), ("waterlogged", "false")],
     );
-    // Refusé tant que la tâche 11 n'a pas ouvert les connexions ; il suit ensuite la constante.
-    assert_eq!(is_building_block(&fence), CONNECTED_ENABLED);
-    assert!(!CONNECTED_ENABLED, "fermé jusqu'à la tâche 11");
+    let wall = block(
+        "minecraft:stone_brick_wall",
+        Family::Connected,
+        false,
+        &[("north", "none"), ("east", "none"), ("south", "none"), ("west", "none"), ("up", "true"), ("waterlogged", "false")],
+    );
+    // Ouverts : leurs connexions sont celles d'une pose à la main (`connections`, mesurées en jeu).
+    assert!(CONNECTED_ENABLED);
+    assert!(is_building_block(&fence));
+    assert!(is_building_block(&wall));
+    // Une valeur que `connections` ne sait pas écrire ferme la porte.
+    let strange = block("minecraft:oak_fence", Family::Connected, false, &[("north", "maybe")]);
+    assert!(!is_building_block(&strange));
+    // Un bloc à entité de bloc n'en est jamais un.
+    assert!(!is_building_block(&info("minecraft:oak_fence", Family::Connected, false, true, &[("north", "false")])));
     // Les connexions ne passent jamais sur une autre famille.
     let plain_with_connection = block("minecraft:stone", Family::Plain, true, &[("north", "false")]);
     assert!(!is_building_block(&plain_with_connection));
+}
+
+#[test]
+fn connected_kind_reads_tags_and_ids() {
+    // (id, barrière, barrière en bois, muret, barreaux) -> la sorte.
+    let kind = |id: &str, fences, wooden, walls, bars| connected_kind(id, fences, wooden, walls, bars);
+    assert_eq!(kind("minecraft:oak_fence", true, true, false, false), Some("wooden_fence"));
+    assert_eq!(kind("minecraft:nether_brick_fence", true, false, false, false), Some("fence"));
+    assert_eq!(kind("minecraft:stone_brick_wall", false, false, true, false), Some("wall"));
+    // Les barreaux ont un tag ; les vitres, aucun : leur id dit `glass_pane`.
+    assert_eq!(kind("minecraft:iron_bars", false, false, false, true), Some("pane"));
+    assert_eq!(kind("minecraft:glass_pane", false, false, false, false), Some("pane"));
+    assert_eq!(kind("minecraft:red_stained_glass_pane", false, false, false, false), Some("pane"));
+    assert_eq!(kind("minecraft:stone", false, false, false, false), None);
+    // Les blocs d'un autre mod ont peut-être d'autres règles de connexion : refusés.
+    assert_eq!(kind("othermod:oak_fence", true, true, false, false), None);
+    assert_eq!(kind("othermod:glass_pane", false, false, false, false), None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// §7.2 : les connexions des barrières, vitres et murets
+// ---------------------------------------------------------------------------------------------
+// Les valeurs attendues sont celles d'une pose à la main dans le jeu de test (nightly 2026-11-22), relevées par
+// `horizon-ctl place` : une barrière en chêne, une vitre et un muret en pierre posés un à un, voisins mis en place
+// avant avec `setblock`, puis l'état de la case lu une fois les mises à jour de voisins faites. Les escaliers sont droits :
+// un escalier en coin se recalcule quand la barrière est posée, et la mise à jour en retour rend la même barrière.
+
+/// Un voisin du vocabulaire du relevé, par nom : `solid` (pierre, planches, verre), `leaves`, `pumpkin`, `fence`,
+/// `nether`, `pane`, `bars`, `wall`, `gate_ns` (portillon `facing=north`), `gate_ew` (`facing=east`), `stair_toward`
+/// (escalier dont le dos plein est contre la case), `stair_away` et `stair_side` (sa marche, ou son flanc, contre la
+/// case), `slab` (une dalle simple) et `air`. `same` est la sorte du bloc posé.
+fn neighbour(name: &str, same: &str) -> NeighbourInfo {
+    let solid = NeighbourInfo { sturdy: true, ..NeighbourInfo::default() };
+    match name {
+        "air" | "stair_away" | "stair_side" | "slab" => NeighbourInfo::default(),
+        "solid" | "stair_toward" => solid,
+        // Pleins, mais exclus de toute connexion (`isExceptionForConnection`).
+        "leaves" | "pumpkin" => NeighbourInfo { exception: true, ..solid },
+        "fence" => NeighbourInfo { fence: Some(true), ..NeighbourInfo::default() },
+        "nether" => NeighbourInfo { fence: Some(false), ..NeighbourInfo::default() },
+        "pane" | "bars" => NeighbourInfo { pane: true, ..NeighbourInfo::default() },
+        "wall" => NeighbourInfo { wall: true, ..NeighbourInfo::default() },
+        "gate_ns" => NeighbourInfo { gate: Some(Face::North), ..NeighbourInfo::default() },
+        "gate_ew" => NeighbourInfo { gate: Some(Face::East), ..NeighbourInfo::default() },
+        "same" => neighbour(
+            match same {
+                "wooden_fence" => "fence",
+                "fence" => "nether",
+                "pane" => "pane",
+                _ => "wall",
+            },
+            same,
+        ),
+        other => panic!("voisin inconnu : {other}"),
+    }
+}
+
+/// Les quatre voisins, nord, est, sud, ouest.
+fn around(same: &str, names: [&str; 4]) -> [NeighbourInfo; 4] {
+    names.map(|name| neighbour(name, same))
+}
+
+/// Le bloc au-dessus : air, `stone` (le dessous de sa forme est plein), `slab_top` (sans dessous : sa forme
+/// commence à mi-hauteur), `fence` (le poteau de 4 × 4), `torch` (du tag `wall_post_override`, sans collision),
+/// `wall_up` et `wall_low_ew` (un muret avec `up=true`, ou `up=false` et deux bras bas est-ouest), et `chest`.
+fn above(name: &str) -> AboveInfo {
+    match name {
+        "air" | "slab_top" => AboveInfo::default(),
+        "stone" => AboveInfo { bottom: vec![[0.0, 0.0, 1.0, 1.0]], ..AboveInfo::default() },
+        "fence" => AboveInfo { bottom: vec![[0.375, 0.375, 0.625, 0.625]], ..AboveInfo::default() },
+        "torch" => AboveInfo { post_override: true, ..AboveInfo::default() },
+        // Son poteau 6 à 10 est là (`up=true`) : le dessous couvre le poteau, pas les bras.
+        "wall_up" => AboveInfo { wall_up: true, bottom: vec![[0.375, 0.375, 0.625, 0.625]], ..AboveInfo::default() },
+        // Deux bras bas de 3 de large, d'un bord à l'autre de la case.
+        "wall_low_ew" => AboveInfo { bottom: vec![[0.0, 0.40625, 1.0, 0.59375]], ..AboveInfo::default() },
+        // Un coffre : 1 à 15 de large, il n'atteint aucun bord de la case.
+        "chest" => AboveInfo { bottom: vec![[0.0625, 0.0625, 0.9375, 0.9375]], ..AboveInfo::default() },
+        other => panic!("dessus inconnu : {other}"),
+    }
+}
+
+/// Les propriétés `north`, `east`, `south`, `west` (et `up` s'il y est) comme chaîne `north=true,east=false…`.
+fn text(props: &[(String, String)]) -> String {
+    props.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")
+}
+
+/// Une barrière ou une vitre : les côtés joints, dans l'ordre nord, est, sud, ouest.
+fn joined(props: &[(String, String)]) -> String {
+    props.iter().filter(|(_, v)| v == "true").map(|(k, _)| k.chars().next().unwrap()).collect()
+}
+
+/// Un muret : les côtés joints (`n:low`…) et `up`.
+fn wall_text(props: &[(String, String)]) -> String {
+    props
+        .iter()
+        .filter(|(k, v)| (k != "up" && v != "none") || (k == "up" && v == "true"))
+        .map(|(k, v)| if k == "up" { "up".to_string() } else { format!("{}:{v}", k.chars().next().unwrap()) })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Un relevé : le nom du cas, les quatre voisins (nord, est, sud, ouest), et ce que donne une barrière en chêne
+/// (côtés joints), une vitre, puis un muret avec de l'air au-dessus (côtés et `up`).
+const MEASURED: &[(&str, [&str; 4], &str, &str, &str)] = &[
+    // Au bout d'une ligne, au milieu, en coin.
+    ("between_solid", ["air", "solid", "air", "solid"], "ew", "ew", "e:low w:low"),
+    ("between_solid_ns", ["solid", "air", "solid", "air"], "ns", "ns", "n:low s:low"),
+    ("end_of_line", ["air", "air", "air", "same"], "w", "w", "w:low up"),
+    ("mid_line", ["air", "same", "air", "same"], "ew", "ew", "e:low w:low"),
+    ("corner", ["same", "same", "air", "air"], "ne", "ne", "n:low e:low up"),
+    ("alone", ["air", "air", "air", "air"], "", "", "up"),
+    // Un portillon ne se joint que par son bout : `facing=north` à l'est, `facing=east` au nord.
+    ("gate_ns_east", ["air", "gate_ns", "air", "air"], "e", "", "e:low up"),
+    ("gate_ew_east", ["air", "gate_ew", "air", "air"], "", "", "up"),
+    ("gate_ew_north", ["gate_ew", "air", "air", "air"], "n", "", "n:low up"),
+    ("gate_ns_north", ["gate_ns", "air", "air", "air"], "", "", "up"),
+    ("line_then_gate", ["air", "gate_ns", "air", "same"], "ew", "w", "e:low w:low"),
+    // Un escalier se joint par son dos plein, pas par sa marche ni son flanc.
+    ("stair_toward_north", ["stair_toward", "air", "air", "air"], "n", "n", "n:low up"),
+    ("stair_away_north", ["stair_away", "air", "air", "air"], "", "", "up"),
+    ("stair_side_north", ["stair_side", "air", "air", "air"], "", "", "up"),
+    ("stair_toward_east", ["air", "stair_toward", "air", "air"], "e", "e", "e:low up"),
+    ("stair_toward_both", ["stair_toward", "air", "stair_toward", "air"], "ns", "ns", "n:low s:low"),
+    // Les autres familles : la barrière ne se joint qu'à la sienne, la vitre aux vitres et aux murets, le muret à tout.
+    ("mixed", ["solid", "fence", "pane", "wall"], "ne", "nsw", "n:low s:low w:low up"),
+    ("mixed2", ["nether", "bars", "gate_ns", "solid"], "w", "ew", "e:low w:low"),
+    // Les feuilles et la citrouille sont pleines, mais exclues.
+    ("exceptions", ["leaves", "pumpkin", "air", "solid"], "w", "w", "w:low up"),
+    ("slabs", ["slab", "slab", "solid", "air"], "s", "s", "s:low up"),
+    ("all_solid", ["solid", "solid", "solid", "solid"], "nesw", "nesw", "n:low e:low s:low w:low"),
+    ("all_same", ["same", "same", "same", "same"], "nesw", "nesw", "n:low e:low s:low w:low"),
+];
+
+#[test]
+fn fence_connections_are_those_of_a_hand_placement() {
+    for (name, names, fence, _, _) in MEASURED {
+        let props = connections("wooden_fence", around("wooden_fence", *names), &AboveInfo::default());
+        assert_eq!(joined(&props), *fence, "barrière en chêne, {name}");
+        // Quatre propriétés, dans l'ordre, toutes booléennes.
+        let keys: Vec<&str> = props.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["north", "east", "south", "west"], "{name}");
+        assert!(props.iter().all(|(_, v)| v == "true" || v == "false"), "{name} : {}", text(&props));
+    }
+}
+
+#[test]
+fn pane_connections_are_those_of_a_hand_placement() {
+    for (name, names, _, pane, _) in MEASURED {
+        let props = connections("pane", around("pane", *names), &AboveInfo::default());
+        assert_eq!(joined(&props), *pane, "vitre, {name}");
+    }
+}
+
+#[test]
+fn wall_connections_are_those_of_a_hand_placement() {
+    for (name, names, _, _, wall) in MEASURED {
+        let props = connections("wall", around("wall", *names), &AboveInfo::default());
+        assert_eq!(wall_text(&props), *wall, "muret en pierre, {name}");
+        let keys: Vec<&str> = props.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["north", "east", "south", "west", "up"], "{name}");
+    }
+}
+
+#[test]
+fn nether_fence_only_joins_nether_fences() {
+    // `isSameFence` : une barrière en bois ne se joint pas à celle du Nether, et l'inverse.
+    let wood = connections("wooden_fence", around("wooden_fence", ["nether", "fence", "air", "air"]), &AboveInfo::default());
+    assert_eq!(joined(&wood), "e");
+    let nether = connections("fence", around("fence", ["nether", "fence", "air", "air"]), &AboveInfo::default());
+    assert_eq!(joined(&nether), "n");
+    // Le plein, lui, les joint toutes les deux.
+    let nether_solid = connections("fence", around("fence", ["solid", "air", "air", "air"]), &AboveInfo::default());
+    assert_eq!(joined(&nether_solid), "n");
+}
+
+#[test]
+fn wall_height_follows_the_block_above() {
+    // Mesuré : un muret entre deux blocs pleins, avec au-dessus de l'air (bas), un bloc plein (haut), une dalle du haut
+    // (bas : sa forme ne touche pas le dessous), une barrière (bas : son poteau ne couvre pas le bras) et une torche.
+    let line = ["air", "same", "air", "same"];
+    let wall = |over: &str| wall_text(&connections("wall", around("wall", line), &above(over)));
+    assert_eq!(wall("air"), "e:low w:low");
+    assert_eq!(wall("stone"), "e:tall w:tall");
+    assert_eq!(wall("slab_top"), "e:low w:low");
+    assert_eq!(wall("fence"), "e:low w:low up", "le poteau de la barrière couvre celui du muret");
+    assert_eq!(wall("torch"), "e:low w:low up", "wall_post_override");
+    // Un muret au-dessus, avec `up=true`, force le poteau ; avec deux bras bas est-ouest, ses bras couvrent la bande
+    // est-ouest : haut.
+    assert_eq!(wall("wall_up"), "e:low w:low up");
+    assert_eq!(wall("wall_low_ew"), "e:tall w:tall");
+}
+
+#[test]
+fn wall_height_per_side_and_post_follow_the_block_above() {
+    // Mesuré, avec un bloc plein au-dessus : tous les côtés joints sont hauts, et le poteau suit.
+    let tall = |names| wall_text(&connections("wall", around("wall", names), &above("stone")));
+    assert_eq!(tall(["air", "air", "air", "same"]), "w:tall up");
+    assert_eq!(tall(["same", "same", "air", "air"]), "n:tall e:tall up");
+    assert_eq!(tall(["stair_toward", "air", "air", "air"]), "n:tall up");
+    // Deux côtés opposés hauts : pas de poteau.
+    assert_eq!(tall(["air", "same", "air", "same"]), "e:tall w:tall");
+    assert_eq!(tall(["same", "air", "same", "air"]), "n:tall s:tall");
+}
+
+#[test]
+fn wall_height_each_side_needs_its_whole_strip() {
+    // Mesuré : sous un coffre (qui n'atteint aucun bord), les quatre côtés sont bas, quel que soit le côté ; sous un bloc
+    // plein, ils sont hauts. Chaque bande est testée jusqu'au bord de la case.
+    let walls = |names: [&str; 4], over: &str| wall_text(&connections("wall", around("wall", names), &above(over)));
+    assert_eq!(walls(["same", "same", "same", "air"], "chest"), "n:low e:low s:low up");
+    assert_eq!(walls(["air", "same", "same", "same"], "chest"), "e:low s:low w:low up");
+    assert_eq!(walls(["same", "same", "air", "same"], "chest"), "n:low e:low w:low up");
+    assert_eq!(walls(["same", "air", "same", "air"], "chest"), "n:low s:low up", "le poteau est couvert : levé");
+    assert_eq!(walls(["air", "same", "same", "same"], "stone"), "e:tall s:tall w:tall up");
+    assert_eq!(walls(["same", "same", "air", "same"], "stone"), "n:tall e:tall w:tall up");
+}
+
+#[test]
+fn wall_post_without_sides_or_with_opposite_sides() {
+    // Mesuré : sans côté, ou avec un seul côté, ou en coin, le poteau est levé ; en ligne droite, il ne l'est pas, sauf
+    // si le bloc du dessus l'impose (torche, poteau de barrière).
+    let up = |names: [&str; 4], over: &str| {
+        connections("wall", around("wall", names), &above(over)).iter().any(|(k, v)| k == "up" && v == "true")
+    };
+    assert!(up(["air", "air", "air", "air"], "air"));
+    assert!(up(["air", "air", "air", "same"], "air"));
+    assert!(up(["same", "same", "air", "air"], "air"));
+    assert!(!up(["air", "same", "air", "same"], "air"));
+    assert!(!up(["same", "air", "same", "air"], "air"));
+    assert!(!up(["same", "same", "same", "same"], "air"));
+    assert!(up(["air", "same", "air", "same"], "torch"));
+    assert!(up(["air", "same", "air", "same"], "fence"));
+    assert!(up(["air", "same", "air", "same"], "wall_up"));
+    assert!(!up(["air", "same", "air", "same"], "stone"));
+}
+
+#[test]
+fn unknown_family_gives_nothing() {
+    assert!(connections("stone", around("wall", ["solid", "air", "air", "air"]), &AboveInfo::default()).is_empty());
+}
+
+#[test]
+fn covers_strips() {
+    // Un bloc plein couvre toute bande ; rien n'en couvre aucune.
+    let strip = [0.4375, 0.0, 0.5625, 0.5625];
+    assert!(covers(&[[0.0, 0.0, 1.0, 1.0]], strip));
+    assert!(!covers(&[], strip));
+    // Le poteau 6 à 10 ne couvre pas une bande qui va jusqu'au bord.
+    assert!(!covers(&[[0.375, 0.375, 0.625, 0.625]], strip));
+    // Deux morceaux qui se touchent la couvrent ensemble ; avec un trou, non.
+    assert!(covers(&[[0.0, 0.0, 1.0, 0.3], [0.0, 0.3, 1.0, 1.0]], strip));
+    assert!(!covers(&[[0.0, 0.0, 1.0, 0.3], [0.0, 0.4, 1.0, 1.0]], strip));
+    // Un bras bas de 3 de large couvre une bande de 2 de large ; un bras plus étroit non.
+    assert!(covers(&[[0.0, 0.40625, 1.0, 0.59375]], [0.4375, 0.4375, 1.0, 0.5625]));
+    assert!(!covers(&[[0.0, 0.4375, 1.0, 0.5]], [0.4375, 0.4375, 1.0, 0.5625]));
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -342,9 +342,11 @@ pub fn limit(tier: Tier, durability_left: Option<u32>, affordable: Option<usize>
 // Les blocs de construction, l'état posé et le paiement (§7.0 à §7.2, §7.4)
 // ---------------------------------------------------------------------------------------------
 
-/// Les barrières, vitres et murets sont-ils des blocs de construction (§7.0) ? Fermé : leurs connexions
-/// ne sont pas encore calculées. La tâche 11 les ouvre en passant cette constante à `true`.
-pub const CONNECTED_ENABLED: bool = false;
+/// Les barrières, vitres et murets sont-ils des blocs de construction (§7.0) ? Seulement si leurs connexions sont
+/// exactement celles d'une pose à la main ; sinon ces familles sont refusées. Elles sont ouvertes : `connections` les
+/// calcule comme `getStateForPlacement` de vanilla, et les scénarios `place_fence_*` du jeu de test comparent chaque
+/// case à une pose à la main (tâche 11).
+pub const CONNECTED_ENABLED: bool = true;
 
 /// La famille d'un bloc : ce que le mod sait calculer de son état.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -406,8 +408,8 @@ fn property_allowed(family: Family, key: &str, value: &str) -> bool {
 
 /// Un bloc de construction (§7.0) : sans entité de bloc, sans besoin de support, et dont chaque propriété
 /// d'état est dans la liste que le mod sait calculer. Un cube plein est exigé pour `Plain`, `Leaves` et
-/// `Grassy` : un bloc qui n'en est pas un (torche, plante, tapis) a besoin d'un support. Les escaliers et
-/// les dalles ne sont pas des cubes pleins, mais tiennent seuls. `Connected` suit `CONNECTED_ENABLED`.
+/// `Grassy` : un bloc qui n'en est pas un (torche, plante, tapis) a besoin d'un support. Les escaliers, les dalles et
+/// les blocs à connexions ne sont pas des cubes pleins, mais tiennent seuls. `Connected` suit `CONNECTED_ENABLED`.
 pub fn is_building_block(b: &BlockInfo) -> bool {
     if b.has_block_entity {
         return false;
@@ -429,7 +431,7 @@ pub fn is_building_block(b: &BlockInfo) -> bool {
 ///   visé est dans la moitié haute (`upper_hit`), sinon « bas ».
 /// - `waterlogged` : vrai si la case contenait une source d'eau, sauf pour une dalle double.
 /// - feuilles : `persistent=true`, `distance=1`. `snowy` : `snow_above`.
-/// - `shape` et les connexions ne sortent pas : elles dépendent des voisins (`stairs_shape`, tâche 11).
+/// - `shape` et les connexions ne sortent pas : elles dépendent des voisins (`stairs_shape`, `connections`).
 ///
 /// `look` est l'une des quatre faces horizontales.
 pub fn placed_props(
@@ -507,6 +509,193 @@ pub fn stairs_shape(
         }
     }
     "straight"
+}
+
+// ---------------------------------------------------------------------------------------------
+// Les connexions des barrières, vitres et murets (§7.0, §7.2)
+// ---------------------------------------------------------------------------------------------
+
+/// Les quatre faces horizontales d'une case, dans l'ordre des propriétés `north`, `east`, `south`, `west`.
+pub const CONNECTION_FACES: [Face; 4] = [Face::North, Face::East, Face::South, Face::West];
+
+/// La sorte d'un bloc à connexions : `wooden_fence` (barrière en bois), `fence` (barrière du Nether), `pane` (vitre,
+/// barreaux) ou `wall` (muret), d'après ses tags (`minecraft:fences`, `minecraft:wooden_fences`, `minecraft:walls`,
+/// `minecraft:bars`) et son id. Les vitres n'ont aucun tag dans ce jeu : leur id finit par `glass_pane`. Seuls les
+/// blocs de vanilla (`minecraft:`) en sont : un bloc d'un autre mod peut avoir d'autres règles de connexion, que le mod
+/// ne connaît pas. `None` pour tout autre bloc.
+pub fn connected_kind(
+    id: &str,
+    in_fences: bool,
+    in_wooden_fences: bool,
+    in_walls: bool,
+    in_bars: bool,
+) -> Option<&'static str> {
+    if !id.starts_with("minecraft:") {
+        return None;
+    }
+    if in_fences {
+        Some(if in_wooden_fences { "wooden_fence" } else { "fence" })
+    } else if in_walls {
+        Some("wall")
+    } else if in_bars || id.ends_with("glass_pane") {
+        Some("pane")
+    } else {
+        None
+    }
+}
+
+/// Ce que le jeu dit d'un voisin horizontal de la case posée : de quoi juger s'il s'y joint, comme
+/// `FenceBlock.connectsTo`, `IronBarsBlock.attachsTo` et `WallBlock.connectsTo` de vanilla.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NeighbourInfo {
+    /// `isFaceSturdy` : sa face tournée vers la case est pleine.
+    pub sturdy: bool,
+    /// `Block.isExceptionForConnection` : feuilles, barrière invisible, citrouilles, pastèque, shulkers. Ils sont
+    /// pleins, mais ne se joignent à personne.
+    pub exception: bool,
+    /// Une barrière (tag `minecraft:fences`) : `Some(en bois)`.
+    pub fence: Option<bool>,
+    /// Un portillon : `Some(son facing)`.
+    pub gate: Option<Face>,
+    /// Une vitre ou des barreaux (`IronBarsBlock`).
+    pub pane: bool,
+    /// Un muret (tag `minecraft:walls`).
+    pub wall: bool,
+}
+
+/// Ce que le jeu dit du bloc au-dessus de la case, pour un muret : la hauteur de ses côtés et son poteau en dépendent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AboveInfo {
+    /// C'est un muret dont `up` est vrai.
+    pub wall_up: bool,
+    /// Il est du tag `minecraft:wall_post_override` (torche, panneau, plaque, bannière…).
+    pub post_override: bool,
+    /// Le dessous de sa forme de collision (`getFaceShape(DOWN)`) : les rectangles `[x0, z0, x1, z1]`, en coordonnées
+    /// du bloc, de ses boîtes qui touchent le bas du bloc. Vide pour de l'air ou une forme qui ne touche pas le bas.
+    pub bottom: Vec<[f64; 4]>,
+}
+
+/// Les bandes que `WallBlock` teste sous le bloc du dessus, `[x0, z0, x1, z1]` : celle de chaque côté (nord, est, sud,
+/// ouest), puis celle du poteau.
+const WALL_SIDE_STRIPS: [[f64; 4]; 4] = [
+    [0.4375, 0.0, 0.5625, 0.5625],
+    [0.4375, 0.4375, 1.0, 0.5625],
+    [0.4375, 0.4375, 0.5625, 1.0],
+    [0.0, 0.4375, 0.5625, 0.5625],
+];
+const WALL_POST_STRIP: [f64; 4] = [0.4375, 0.4375, 0.5625, 0.5625];
+
+/// L'union des rectangles `rects` couvre-t-elle toute la bande `strip` ? Comme `isCovered` de `WallBlock`, qui teste
+/// qu'aucun morceau de la bande ne reste hors de la forme.
+pub fn covers(rects: &[[f64; 4]], strip: [f64; 4]) -> bool {
+    const EPS: f64 = 1e-7;
+    let [x0, z0, x1, z1] = strip;
+    // Les coordonnées où la couverture peut changer, dans la bande.
+    let cuts = |lo: f64, hi: f64, pick: &dyn Fn(&[f64; 4]) -> [f64; 2]| {
+        let mut cuts = vec![lo, hi];
+        cuts.extend(rects.iter().flat_map(|rect| pick(rect)).filter(|v| *v > lo + EPS && *v < hi - EPS));
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < EPS);
+        cuts
+    };
+    let xs = cuts(x0, x1, &|r| [r[0], r[2]]);
+    let zs = cuts(z0, z1, &|r| [r[1], r[3]]);
+    // Chaque morceau de la bande doit être dans un rectangle : son centre le dit.
+    xs.windows(2).all(|x| {
+        zs.windows(2).all(|z| {
+            let (cx, cz) = ((x[0] + x[1]) / 2.0, (z[0] + z[1]) / 2.0);
+            rects.iter().any(|r| r[0] <= cx && cx <= r[2] && r[1] <= cz && cz <= r[3])
+        })
+    })
+}
+
+/// `FenceGateBlock.connectsToDirection` : un portillon de sens `facing` se joint à ce qui est de son côté `toward`,
+/// la direction qui va de lui vers la case, quand son battant est dans l'axe : c'est le cas si `facing` et la
+/// direction tournée d'un quart sont sur le même axe.
+fn gate_joins(facing: Face, toward: Face) -> bool {
+    facing.axis() == toward.clockwise().axis()
+}
+
+/// La hauteur d'un côté de muret et son poteau (`WallBlock.updateShape`) : un côté joint est haut si le bloc du dessus
+/// couvre sa bande, bas sinon ; le poteau est levé quand les côtés ne forment pas une ligne droite, ou que le dessus
+/// l'impose.
+fn wall_props(joined: [bool; 4], above: &AboveInfo) -> Vec<(String, String)> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Side {
+        None,
+        Low,
+        Tall,
+    }
+    let sides: Vec<Side> = joined
+        .iter()
+        .zip(WALL_SIDE_STRIPS)
+        .map(|(&joined, strip)| match (joined, covers(&above.bottom, strip)) {
+            (false, _) => Side::None,
+            (true, false) => Side::Low,
+            (true, true) => Side::Tall,
+        })
+        .collect();
+    let [north, east, south, west] = [sides[0], sides[1], sides[2], sides[3]];
+    let none = |side: Side| side == Side::None;
+    // Le poteau est levé sans côté du tout, ou quand un côté n'a pas son opposé : un coin, un bout, un T.
+    let alone = none(north) && none(east) && none(south) && none(west);
+    let straight = !(alone || none(north) != none(south) || none(east) != none(west));
+    let up = if above.wall_up {
+        true
+    } else if !straight {
+        true
+    } else if (north == Side::Tall && south == Side::Tall) || (east == Side::Tall && west == Side::Tall) {
+        false
+    } else {
+        above.post_override || covers(&above.bottom, WALL_POST_STRIP)
+    };
+    let name = |side: Side| match side {
+        Side::None => "none",
+        Side::Low => "low",
+        Side::Tall => "tall",
+    };
+    CONNECTION_FACES
+        .iter()
+        .zip(&sides)
+        .map(|(face, &side)| (face.name().to_string(), name(side).to_string()))
+        .chain([("up".to_string(), up.to_string())])
+        .collect()
+}
+
+/// Les propriétés de connexion d'un bloc de sorte `family_id` (voir `connected_kind`) posé dans une case dont les
+/// voisins horizontaux (nord, est, sud, ouest : `CONNECTION_FACES`) et le bloc du dessus sont ceux-ci, comme
+/// `getStateForPlacement` de vanilla :
+/// - barrière : `true` ou `false` par côté. Elle se joint à une face pleine (hors exceptions), à une barrière de la même
+///   sorte (bois avec bois) et à un portillon qui lui présente son bout ;
+/// - vitre : `true` ou `false` par côté. Elle se joint à une face pleine (hors exceptions), aux vitres, aux barreaux et aux
+///   murets ;
+/// - muret : `none`, `low` ou `tall` par côté, puis `up`. Il se joint à tout ce que joint la vitre, et aussi aux
+///   portillons de bout.
+///
+/// Rien pour une sorte inconnue. La forme d'une pose à la main est écrite telle quelle ; ce que le jeu met ensuite à jour
+/// chez les voisins n'en fait pas partie.
+pub fn connections(family_id: &str, neighbours: [NeighbourInfo; 4], above: &AboveInfo) -> Vec<(String, String)> {
+    if !matches!(family_id, "wooden_fence" | "fence" | "pane" | "wall") {
+        return Vec::new();
+    }
+    let joined: Vec<bool> = neighbours
+        .iter()
+        .zip(CONNECTION_FACES)
+        .map(|(n, face)| {
+            let full = !n.exception && n.sturdy;
+            let gate = n.gate.is_some_and(|facing| gate_joins(facing, face.opposite()));
+            match family_id {
+                "wooden_fence" => full || n.fence == Some(true) || gate,
+                "fence" => full || n.fence == Some(false) || gate,
+                "pane" => full || n.pane || n.wall,
+                _ => n.wall || full || n.pane || gate,
+            }
+        })
+        .collect();
+    if family_id == "wall" {
+        return wall_props([joined[0], joined[1], joined[2], joined[3]], above);
+    }
+    CONNECTION_FACES.iter().zip(joined).map(|(face, on)| (face.name().to_string(), on.to_string())).collect()
 }
 
 /// Le bloc à poser, l'objet qui le paie et ce que coûte une case.

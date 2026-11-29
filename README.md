@@ -29,6 +29,24 @@ d'Horizon seulement, sans mixin.
 Le même code se construit en mod natif ou en WebAssembly. Pour le wasm, il n'utilise pas `std::time` : les délais se
 comptent en ticks.
 
+## Barrières, vitres et murets
+
+La baguette pose et casse aussi les barrières, les vitres, les barreaux et les murets, parce que leurs connexions sont
+exactement celles d'une pose à la main (`CONNECTED_ENABLED = true` dans `engine.rs`). Le mod calcule l'état de chaque case
+juste avant de l'écrire, comme `getStateForPlacement` de vanilla, d'après ses quatre voisins (face pleine, barrière de la
+même sorte, portillon de bout, vitre, muret) et, pour un muret, le bloc du dessus (hauteur des côtés, poteau) ; le jeu
+met ensuite à jour les voisins, comme à la main. Le moteur (`connections`) est testé sur des valeurs relevées dans le jeu
+de test pour des poses à la main ; les scénarios `place_fence_*` et `break_fence_undo` de `tools/e2e.py` posent, cassent
+et annulent la même rangée, couche ou carré à la main et à la baguette, et comparent chaque case.
+
+Les limites :
+- seuls les blocs de vanilla (`minecraft:`) : un bloc d'un autre mod peut avoir d'autres règles de connexion, il est
+  refusé ;
+- si le jeu ne dit pas un voisin (un chunk pas chargé au bord de la couche), la case n'est pas posée et son paiement est
+  rendu : vanilla chargerait le chunk, l'API ne le permet pas ;
+- les règles d'exclusion de vanilla (feuilles, citrouilles, pastèque, barrière invisible, shulkers) sont recopiées, l'API
+  ne les donne pas. Une version du jeu qui en ajouterait une demande de relancer les scénarios.
+
 ## Construire
 
 Il faut `cargo-horizon-mod` (`~/.local/bin`, voir le README d'Ultimine) et le Rust du launcher

@@ -1,8 +1,9 @@
 // Le monde tel que le moteur le voit (§6.2, §7.0, §7.3, §8.2), lu par l'API du même côté que l'appel : le monde du
 // client pour l'aperçu, celui du serveur pour la pose et la casse. Et les piles qui paient une pose (§7.4).
 
-use crate::engine::{self, BlockInfo, Family, LayerView, Placed, Pos, Tier, UndoView};
-use mod_api::{BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, Identifier, ItemStack};
+use crate::engine::{self, AboveInfo, BlockInfo, Face, Family, LayerView, NeighbourInfo, Placed, Pos, Tier, UndoView};
+use mod_api::{BlockFace, BlockKey, BlockShapeKind, BlockState, GameMode, Hand, Host, HostBlockStates, Identifier, ItemStack};
+use mod_api::SupportType;
 use mod_api::{LevelRef, PlayerRef, ServerHost, Tag};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,9 +13,15 @@ const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_
 const LOOSE: [&str; 2] = ["minecraft:item", "minecraft:experience_orb"];
 /// Les entités accrochées, que `LevelRef::entities_in` ne voit pas : le serveur les lit dans `all_entities`.
 const HANGING: [&str; 3] = ["minecraft:item_frame", "minecraft:glow_item_frame", "minecraft:painting"];
-/// Les barrières, murets et vitres, par leurs tags. Les barreaux de fer n'ont pas de tag : `BARS`.
-const CONNECTED_TAGS: [&str; 3] = ["minecraft:fences", "minecraft:walls", "c:glass_panes"];
-const BARS: &str = "minecraft:iron_bars";
+/// Les blocs que `Block.isExceptionForConnection` exclut de toute connexion, en plus des tags `minecraft:leaves` et
+/// `minecraft:shulker_boxes` : pleins, mais barrières, vitres et murets ne s'y joignent pas.
+const NO_CONNECTION: [&str; 5] = [
+    "minecraft:barrier",
+    "minecraft:carved_pumpkin",
+    "minecraft:jack_o_lantern",
+    "minecraft:melon",
+    "minecraft:pumpkin",
+];
 /// Un cube plein, en coordonnées du bloc.
 const FULL: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 
@@ -58,7 +65,7 @@ pub fn block_info(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos)
         Family::Slab
     } else if in_tag("minecraft:leaves") {
         Family::Leaves
-    } else if id == BARS || CONNECTED_TAGS.iter().any(|tag| in_tag(tag)) {
+    } else if connected_kind(host, block).is_some() {
         Family::Connected
     } else if props.iter().any(|(key, _)| key == "snowy") {
         Family::Grassy
@@ -74,6 +81,125 @@ pub fn block_info(host: &dyn Host, level: LevelRef, state: BlockState, pos: Pos)
     };
     let has_block_entity = host.block_states().has_block_entity(state).unwrap_or(true);
     BlockInfo { id, props, full_cube, family, has_block_entity }
+}
+
+/// La sorte de connexions du bloc `block` (`engine::connected_kind`), d'après ses tags et son id : `None` s'il n'est ni
+/// une barrière, ni une vitre, ni un muret de vanilla.
+pub fn connected_kind(host: &dyn Host, block: BlockKey) -> Option<&'static str> {
+    let in_tag = |tag: &str| host.block_in_tag(block, tag).unwrap_or(false);
+    engine::connected_kind(
+        &block.id(host),
+        in_tag("minecraft:fences"),
+        in_tag("minecraft:wooden_fences"),
+        in_tag("minecraft:walls"),
+        in_tag("minecraft:bars"),
+    )
+}
+
+/// Ce que le jeu dit d'un type de bloc pour juger les connexions d'un voisin : ses tags et son id, lus une fois par
+/// type.
+#[derive(Clone, Copy)]
+struct Class {
+    air: bool,
+    exception: bool,
+    fence: Option<bool>,
+    gate: bool,
+    pane: bool,
+    wall: bool,
+    wall_post: bool,
+}
+
+/// Les types de blocs déjà lus (`Class`), pour une pose : une barrière de 243 cases ne relit pas les tags à chaque voisin.
+#[derive(Default)]
+pub struct Classes(RefCell<HashMap<BlockKey, Class>>);
+
+impl Classes {
+    fn of(&self, host: &dyn Host, block: BlockKey) -> Class {
+        *self.0.borrow_mut().entry(block).or_insert_with(|| {
+            let id = block.id(host);
+            let in_tag = |tag: &str| host.block_in_tag(block, tag).unwrap_or(false);
+            Class {
+                air: AIRS.contains(&id.as_str()),
+                exception: NO_CONNECTION.contains(&id.as_str())
+                    || in_tag("minecraft:leaves")
+                    || in_tag("minecraft:shulker_boxes"),
+                fence: in_tag("minecraft:fences").then(|| in_tag("minecraft:wooden_fences")),
+                gate: in_tag("minecraft:fence_gates"),
+                pane: connected_kind(host, block) == Some("pane"),
+                wall: in_tag("minecraft:walls"),
+                wall_post: in_tag("minecraft:wall_post_override"),
+            }
+        })
+    }
+}
+
+/// La face de bloc de l'API pour une face du moteur.
+fn block_face(face: Face) -> BlockFace {
+    match face {
+        Face::Down => BlockFace::Down,
+        Face::Up => BlockFace::Up,
+        Face::North => BlockFace::North,
+        Face::South => BlockFace::South,
+        Face::West => BlockFace::West,
+        Face::East => BlockFace::East,
+    }
+}
+
+/// Ce que `at`, la case où un bloc à connexions va être posé, a autour d'elle : ses quatre voisins horizontaux
+/// (`engine::CONNECTION_FACES`) et le bloc du dessus, comme `getStateForPlacement` les lit. Seulement sur le serveur
+/// (`LevelRef::block_face_sturdy` et `block_shape` n'existent pas côté client).
+///
+/// `None` quand le jeu ne dit pas l'un d'eux : un chunk pas chargé, ou une face dont il ne dit pas si elle est pleine.
+/// Le serveur ne devine pas, il ne pose pas la case. Vanilla, lui, chargerait le chunk. Au-dessus de la hauteur du
+/// monde, il n'y a rien : de l'air.
+pub fn surroundings(
+    host: &dyn Host,
+    level: LevelRef,
+    classes: &Classes,
+    at: Pos,
+) -> Option<([NeighbourInfo; 4], AboveInfo)> {
+    let neighbour = |face: Face| -> Option<NeighbourInfo> {
+        let pos = [at[0] + face.normal()[0], at[1], at[2] + face.normal()[2]];
+        let state = level.block_state(host, pos)?;
+        let class = classes.of(host, state.block());
+        if class.air {
+            return Some(NeighbourInfo::default());
+        }
+        // Sa face tournée vers la case : celle de l'autre côté.
+        let sturdy = level.block_face_sturdy(host, pos, block_face(face.opposite()), SupportType::Full)?;
+        let gate = if class.gate {
+            let facing = level.block_property(host, pos, "facing")?;
+            engine::CONNECTION_FACES.into_iter().find(|f| f.name() == facing)
+        } else {
+            None
+        };
+        let Class { exception, fence, pane, wall, .. } = class;
+        Some(NeighbourInfo { sturdy, exception, fence, gate, pane, wall })
+    };
+    let [north, east, south, west] = engine::CONNECTION_FACES;
+    let around = [neighbour(north)?, neighbour(east)?, neighbour(south)?, neighbour(west)?];
+    let above_pos = [at[0], at[1] + 1, at[2]];
+    let (min_y, height) = level.height(host)?;
+    let above = if above_pos[1] >= min_y + height {
+        AboveInfo::default()
+    } else {
+        let state = level.block_state(host, above_pos)?;
+        let class = classes.of(host, state.block());
+        if class.air {
+            AboveInfo::default()
+        } else {
+            let up = class.wall && level.block_property(host, above_pos, "up").as_deref() == Some("true");
+            // Le dessous de sa forme de collision : les boîtes qui touchent le bas du bloc.
+            let bottom = level
+                .block_shape(host, state, above_pos, BlockShapeKind::Collision)?
+                .into_iter()
+                .filter(|b| b[1].abs() < 1e-7 && b[4] > b[1])
+                .map(|b| [b[0], b[2], b[3], b[5]])
+                .collect();
+            AboveInfo { wall_up: up, post_override: class.wall_post, bottom }
+        }
+    };
+    Some((around, above))
 }
 
 /// Le monde d'un joueur pour un coup de baguette sur le bloc `target`.
