@@ -109,6 +109,18 @@ fn scroll_down_is_next_up_is_prev() {
     assert_eq!(Mode::EastWest.scroll(0), Mode::EastWest);
 }
 
+#[test]
+fn scroll_huge_step_is_reduced_first() {
+    // Une valeur absurde (un périphérique détraqué) : le tour se réduit modulo 7 avant de compter, il ne boucle pas une
+    // fois par cran. i32::MAX = 7 × 306 783 378 + 1 : un cran vers le haut ; |i32::MIN| = 2^31 ≡ 2 : deux vers le bas.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send((Mode::NoLock.scroll(i32::MAX), Mode::NoLock.scroll(i32::MIN), Mode::NorthSouth.scroll(-7 * 1000 - 3)));
+    });
+    let modes = receiver.recv_timeout(std::time::Duration::from_secs(1)).expect("scroll ne doit pas boucler une fois par cran");
+    assert_eq!(modes, (Mode::Vertical, Mode::NorthSouthVertical, Mode::EastWestVertical));
+}
+
 // --- Les contours (§10) ----------------------------------------------------------------------
 
 const O: Pos = [0, 0, 0];

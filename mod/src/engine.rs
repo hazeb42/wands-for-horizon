@@ -169,9 +169,13 @@ impl Mode {
     }
 
     /// Le mode après `notches` crans de molette (§5) : vers le bas (négatif), `next` à chaque cran ; vers le haut,
-    /// `prev`.
+    /// `prev`. Les crans se réduisent d'abord modulo 7 : une valeur absurde (un périphérique détraqué) ne fait pas
+    /// boucler une fois par cran.
     pub fn scroll(self, notches: i32) -> Mode {
-        (0..notches.unsigned_abs()).fold(self, |mode, _| if notches > 0 { mode.prev() } else { mode.next() })
+        let len = Mode::ALL.len();
+        // Le nombre de modes à avancer, vers le bas : de 0 à 6.
+        let forward = (-i64::from(notches)).rem_euclid(len as i64) as usize;
+        Mode::ALL[(usize::from(self.code()) + forward) % len]
     }
 
     /// Le nom français de §6.3.
