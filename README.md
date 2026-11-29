@@ -8,16 +8,17 @@ partir du comportement, sans code de l'original.
 La conception complète est dans `docs/superpowers/specs/2026-11-27-builderswand-design.md`, le plan dans
 `docs/superpowers/plans/2026-11-27-builderswand.md`.
 
-**État :** livré. Les cinq baguettes se fabriquent, posent, cassent et s'annulent ; les modes, l'aperçu, le texte sous
-le viseur, l'infobulle et les barrières, vitres et murets sont faits. Ultimine 0.2.1 ne fait rien quand une baguette est
-en main. À la livraison, 88 tests du moteur et les 49 scénarios en jeu passent, avec Ultimine 0.2.1 chargé (voir
-« Tester »). Rien n'est installé dans le jeu du joueur par ce dépôt : voir « Installer ».
+**État :** fait, pas encore installé : l'installation dans le jeu du joueur attend son accord (voir « Installer »). Les
+cinq baguettes se fabriquent, posent, cassent et s'annulent ; les modes, l'aperçu, le texte sous le viseur, l'infobulle
+et les barrières, vitres et murets sont faits. Ultimine 0.2.1 ne fait rien quand une baguette est en main. À la dernière
+passe, le 29 novembre 2026, les 89 tests du moteur et les 51 scénarios en jeu passaient, avec Ultimine 0.2.1 chargé
+(voir « Tester ») : c'est le résultat de cette passe, à refaire après tout changement, pas une garantie.
 
 ## Les baguettes
 
 | Baguette | Blocs par coup | Durabilité | Enchantabilité | `X` de la recette (et réparation à l'enclume) |
 |---|---|---|---|---|
-| Pierre (`builderswand:stone_wand`) | 9 | 131 | 5 | pierre taillée (`#minecraft:stone_tool_materials`) |
+| Pierre (`builderswand:stone_wand`) | 9 | 131 | 5 | pierres, roche noire ou pierres des abîmes (`#minecraft:stone_tool_materials`) |
 | Fer (`iron_wand`) | 27 | 250 | 14 | lingot de fer |
 | Diamant (`diamond_wand`) | 81 | 1561 | 10 | diamant |
 | Netherite (`netherite_wand`) | 243 | 2031 | 15 | lingot de netherite |
@@ -79,6 +80,14 @@ s'il n'en reste aucun. Les sept existent sur toutes les baguettes.
   gauche. 1 objet et 1 point d'usure par bloc (2 objets pour une dalle double). En créatif, rien n'est consommé.
 - Toutes les cases sont posées dans le même tick, avec un seul son. Une case occupée (autre qu'air, eau, herbes et autres
   blocs remplaçables) ou contenant une entité n'est pas posée ; le joueur n'est jamais enfermé dans la couche.
+- Une couche par clic : maintenir le bouton droit ne pose pas de couche de plus, même quand le viseur passe sur celle qui
+  vient d'être posée. Relâcher, puis cliquer. Quand la baguette ne pose rien, le bouton maintenu reste celui de vanilla
+  (la main gauche, par exemple).
+- Avec un bloc plein en main gauche (pierre, planches, bûches, feuilles…), l'aperçu et le clic droit savent que c'est lui
+  qui sera posé : le client demande au serveur, une fois par bloc, si celui de sa main gauche est un cube plein (il ne
+  lit pas la forme d'un bloc qui n'est pas posé). Pendant cet aller-retour, un ou deux ticks après avoir pris un nouveau
+  bloc en main gauche, le texte ne donne que le mode, sans contour, et un clic droit est laissé au serveur : si la
+  baguette ne pose rien, la main gauche ne pose pas non plus son bloc à la main ce clic-là.
 - La baguette ne pose que les blocs dont le mod calcule tout l'état : blocs pleins, dalles, escaliers, bûches et piliers,
   feuilles, herbe, et les barrières, vitres, barreaux et murets. Torches, plantes, cultures, tapis, neige, boutons,
   leviers, rails, redstone, trappes, portillons et tout bloc avec une entité de bloc ou sur plusieurs cases sont refusés :
@@ -89,8 +98,8 @@ s'il n'en reste aucun. Les sept existent sur toutes les baguettes.
   l'incassable compte comme de la netherite : pas d'obsidienne avant le diamant). Sinon, le clic gauche mine à la main,
   lentement, comme avant.
 - Un bloc de construction rend 1 objet du bloc lui-même (2 pour une dalle double) : le butin d'un Toucher de soie. Un
-  minerai rend le butin et l'XP d'un outil non enchanté du même matériau. Les objets vont dans l'inventaire, le surplus tombe
-  aux pieds du joueur.
+  minerai rend le butin et l'XP d'un outil non enchanté du même matériau. Les objets vont dans l'inventaire, le surplus est
+  posé aux pieds du joueur, sans élan.
 - Ne sont pas cassés par la baguette, parce que leur butin au Toucher de soie n'est pas le bloc lui-même :
   l'améthyste bourgeonnante (`budding_amethyst`), la deepslate renforcée et les blocs infestés. Ils se minent à la main
   comme d'habitude.
@@ -124,10 +133,9 @@ et annulent la même rangée, couche ou carré à la main et à la baguette, et 
   de relancer les scénarios.
 - **Familles refusées :** torches, plantes, redstone, blocs avec une entité de bloc (voir « Poser »), et les trois blocs qui
   ne rendent pas leur propre objet (voir « Casser »).
-- **L'aperçu peut différer du serveur** (le serveur décide, c'est son résultat qui compte) : avec un bloc plein en main
-  gauche (le client ne lit pas la forme d'un bloc qui n'est pas posé : un bloc plein y compte comme refusé, l'aperçu montre
-  alors la pose de la cible), avec des cadres et des tableaux (le client ne les voit pas comme occupant la case), et contre
-  la bordure du monde (le client ne la lit pas).
+- **L'aperçu peut différer du serveur** (le serveur décide, c'est son résultat qui compte) : avec des cadres et des
+  tableaux (le client ne les voit pas comme occupant la case), et contre la bordure du monde (le client ne la lit pas). La
+  forme d'un bloc plein en main gauche, elle, vient du serveur (voir « Poser »).
 - **`diag!` ne dit rien dans le `.hmod`.** Les messages de diagnostic (une fonction que l'API ne permet pas, un voisin
   illisible…) partent sur la sortie d'erreur, qui n'existe pas dans un mod wasm : ils ne se voient que dans un build natif.
 - Les objets n'existent que dans un monde où le mod est chargé : pas de baguette sur un serveur sans lui.
@@ -143,7 +151,7 @@ d'Horizon seulement, sans mixin.
 | `mod/src/view.rs` | Le monde et l'inventaire tels que le moteur les voit, côté client (aperçu) et côté serveur. |
 | `mod/src/server.rs` | Le mode et l'historique de chaque joueur, la pose au clic droit, la casse au clic gauche, l'annulation. |
 | `mod/src/client.rs` | Les touches, la molette, l'aperçu (contours et texte sous le viseur), l'infobulle. |
-| `mod/src/net.rs` | Les deux messages du client au serveur : le mode (`builderswand:mode`) et U (`builderswand:undo`). |
+| `mod/src/net.rs` | Les messages : du client au serveur, le mode (`builderswand:mode`) et U (`builderswand:undo`) ; la forme d'un bloc, que le client demande (`builderswand:shape_query`) et que le serveur lui dit (`builderswand:shape`). |
 | `mod/src/lib.rs` | `BuilderWand`, qui implémente `mod_api::Hooks`, et la macro `diag!` (sortie d'erreur du jeu). |
 | `mod/data/builderswand/` | Les cinq objets (`horizon/item/`, un bâton qui change de composants) et leurs recettes. |
 | `mod/data/minecraft/tags/item/enchantable/durability.json` | Les quatre baguettes usables prennent Solidité et Raccommodage. |
@@ -195,14 +203,20 @@ molette (le mode ne change plus). Avec la 0.2.1, la baguette l'emporte dans les 
   la baguette en pierre).
 - **Avec Ultimine :** `E2E_ULTIMINE=~/Documents/Claude/horizon-ultimine/dist/ultimine.hmod` charge aussi Ultimine. Les
   scénarios `ultimine_still_works` (pioche en fer, `²`, ligne de 5 pierres : les 5 cassent) et
-  `ultimine_inert_with_wand` (baguette en main, `²` : la molette change le mode de la baguette, une rangée d'obsidienne
-  minée à la main ne perd que le bloc visé, aucun contour ni texte d'Ultimine à l'écran) sont ignorés sans cette variable.
+  `ultimine_inert_with_wand` (baguette en main, `²` : la molette change le mode de la baguette et la barre d'objets ne
+  défile pas, une rangée d'obsidienne minée à la main ne perd que le bloc visé) sont ignorés sans cette variable.
+  L'absence des contours et du texte d'Ultimine se lit à la main sur la capture `ultimine_wand` : le scénario ne la
+  vérifie pas.
   Pour les lancer, le jeu de test doit être démarré avec elle. Avec Ultimine chargé, `²` + molette avec un autre objet que
   la baguette va à Ultimine (la barre d'objets ne défile pas) : `mode_wheel` s'y adapte.
 - **Aperçu :** les textes et les contours ne se lisent qu'à l'écran. `preview_screens` écrit des captures dans
   `E2E_HOME/shots/` (à lire à la main), `ultimine_*` aussi (`ultimine_wand`, `ultimine_pickaxe`).
-- **Fragile :** `break_full_inventory` échoue environ une fois sur cinq, sur une distance de 1,06 pour un seuil de 1,0 (l'objet
-  lâché part avec une petite vitesse au hasard). Il n'a rien à voir avec le mod ; relancé seul, il passe.
+  `place_offhand_full_block` compare deux captures, la pierre en main gauche et un contrôle qui doit afficher la même
+  chose : leurs pixels blanc pur (le texte et les contours blancs) doivent être les mêmes (il faut Pillow, `python3-pil`).
+- **Le surplus aux pieds :** `break_full_inventory` vérifie que ce qui ne rentre pas dans l'inventaire est à moins d'un
+  bloc des pieds du joueur. Le mod le pose sans élan (`spawn_item_with_motion`, vitesse nulle) : le résultat ne dépend
+  plus du hasard. Avec `spawn_item`, qui donne l'élan au hasard de vanilla, le scénario échouait environ une fois sur
+  cinq.
 
 ## Licence
 

@@ -1779,12 +1779,13 @@ def ultimine_still_works():
 
 @scenario
 def ultimine_inert_with_wand():
-    """Une baguette en main principale et `²` maintenue : Ultimine ne fait rien.
-    - la molette change le mode de la baguette, pas la forme d'Ultimine, et la barre d'objets ne défile pas ;
+    """Une baguette en main principale et `²` maintenue : Ultimine ne fait rien. Ce que le scénario vérifie :
+    - la molette change le mode de la baguette (lu par ce que le serveur pose), et la barre d'objets ne défile pas ;
     - une rangée de 5 blocs d'obsidienne, minée à la main (en Horizontal, la baguette ne fait rien sur un sol) : seul le
-      bloc visé casse, en créatif où Ultimine casse toute la rangée sinon ;
-    - la capture ultimine_wand : ni texte ni contours d'Ultimine (le texte de la baguette seul est sous le viseur).
-    `diag!` ne dit rien d'un mod wasm : l'absence se lit à ces effets."""
+      bloc visé casse, en créatif où Ultimine casse toute la rangée sinon.
+    La capture ultimine_wand se lit à la main, le scénario ne la vérifie pas : ni texte ni contours d'Ultimine n'y sont
+    attendus, seulement le texte de la baguette sous le viseur. `diag!` ne dit rien d'un mod wasm : l'absence d'Ultimine
+    se lit à ces effets."""
     need_ultimine()
     reset_arena("creative")
     hold("builderswand:iron_wand")
