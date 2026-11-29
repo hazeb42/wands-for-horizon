@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Le jeu de test de Builder's Wand : build | play | stop.
+# Le jeu de test de Wands for Horizon : build | play | stop.
 # E2E_HOME est le dossier temporaire du jeu de test. Rien n'est changé dans ~/.local/share/horizon ni dans le
-# launcher : le jeu lancé est une copie de la version, dans E2E_HOME, avec dist/builderswand.hmod en --dev-mod.
-# E2E_ULTIMINE, s'il pointe vers un ultimine.hmod, le charge aussi (les scénarios de compatibilité).
+# launcher : le jeu lancé est une copie de la version, dans E2E_HOME, avec dist/wands_for_horizon.hmod en --dev-mod.
+# E2E_MINE, s'il pointe vers un mine_for_horizon.hmod, le charge aussi (les scénarios de compatibilité).
 # Depuis les leases du launcher (nightly du 19 novembre 2026), un client installé par le launcher refuse d'être
 # lancé hors de son bouton Jouer, d'où la copie (1 Go, faite une fois par dossier de test).
 set -euo pipefail
@@ -30,8 +30,8 @@ play)
     [ -e "$E2E_HOME/horizon-graphics.txt" ] || cp "$GAME/horizon-graphics.txt" "$E2E_HOME/"
     # E2E_SHADER : l'id du pack à activer, vide pour aucun.
     sed -i "s/^pickedShaderPack:.*/pickedShaderPack:${E2E_SHADER:-}/" "$E2E_HOME/horizon-graphics.txt"
-    MODS=(--dev-mod "$ROOT/dist/builderswand.hmod")
-    if [ -n "${E2E_ULTIMINE:-}" ]; then MODS+=(--dev-mod "$E2E_ULTIMINE"); fi
+    MODS=(--dev-mod "$ROOT/dist/wands_for_horizon.hmod")
+    if [ -n "${E2E_MINE:-}" ]; then MODS+=(--dev-mod "$E2E_MINE"); fi
     HORIZON_HOME=$E2E_HOME HORIZON_NO_AUDIO=1 HORIZON_TELEMETRY_URL=off \
         HORIZON_API_DISCOVERY=http://127.0.0.1:9/ \
         "$V/horizon-ctl" --socket "$E2E_HOME/c.sock" launch --world arene --creative --wait \

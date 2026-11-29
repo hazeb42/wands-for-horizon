@@ -1,0 +1,11 @@
+{
+  "item.wands_for_horizon.stone_wand": "Stone Wand",
+  "item.wands_for_horizon.iron_wand": "Iron Wand",
+  "item.wands_for_horizon.diamond_wand": "Diamond Wand",
+  "item.wands_for_horizon.netherite_wand": "Netherite Wand",
+  "item.wands_for_horizon.unbreakable_wand": "Unbreakable Wand",
+  "key.wands_for_horizon.mode": "Next mode",
+  "key.wands_for_horizon.undo": "Undo",
+  "key.wands_for_horizon.wheel": "Mode with wheel (hold)",
+  "key.categories.wands_for_horizon": "Wands for Horizon"
+}

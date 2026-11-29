@@ -1,4 +1,4 @@
-// Le moteur de Builder's Wand : les couches, les modes, le paiement, l'annulation et l'aperçu. Il
+// Le moteur de Wands for Horizon : les couches, les modes, le paiement, l'annulation et l'aperçu. Il
 // n'importe rien du jeu, pour se tester seul (tests/engine).
 
 // Le code du jeu n'utilise pas encore ces éléments : les tâches suivantes les branchent. À retirer
@@ -296,14 +296,14 @@ pub enum Tier {
 }
 
 impl Tier {
-    /// La baguette d'un id d'objet `builderswand:*_wand`, `None` pour tout autre objet.
+    /// La baguette d'un id d'objet `wands_for_horizon:*_wand`, `None` pour tout autre objet.
     pub fn from_item(id: &str) -> Option<Tier> {
         match id {
-            "builderswand:stone_wand" => Some(Tier::Stone),
-            "builderswand:iron_wand" => Some(Tier::Iron),
-            "builderswand:diamond_wand" => Some(Tier::Diamond),
-            "builderswand:netherite_wand" => Some(Tier::Netherite),
-            "builderswand:unbreakable_wand" => Some(Tier::Unbreakable),
+            "wands_for_horizon:stone_wand" => Some(Tier::Stone),
+            "wands_for_horizon:iron_wand" => Some(Tier::Iron),
+            "wands_for_horizon:diamond_wand" => Some(Tier::Diamond),
+            "wands_for_horizon:netherite_wand" => Some(Tier::Netherite),
+            "wands_for_horizon:unbreakable_wand" => Some(Tier::Unbreakable),
             _ => None,
         }
     }
@@ -1056,7 +1056,7 @@ pub fn key_short_name(key: &str) -> String {
     key.strip_prefix("key.keyboard.").or_else(|| key.strip_prefix("key.mouse.")).unwrap_or(key).to_uppercase()
 }
 
-/// Les crans de molette, additionnés comme dans Ultimine : un pavé tactile en envoie des fractions, et chaque
+/// Les crans de molette, additionnés comme dans Mine for Horizon : un pavé tactile en envoie des fractions, et chaque
 /// événement ne doit pas changer de mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wheel {

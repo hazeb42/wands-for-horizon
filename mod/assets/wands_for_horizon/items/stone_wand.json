@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "builderswand:item/netherite_wand"
+    "model": "wands_for_horizon:item/stone_wand"
   }
 }

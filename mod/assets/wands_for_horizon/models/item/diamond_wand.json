@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/handheld",
   "textures": {
-    "layer0": "builderswand:item/netherite_wand"
+    "layer0": "wands_for_horizon:item/diamond_wand"
   }
 }

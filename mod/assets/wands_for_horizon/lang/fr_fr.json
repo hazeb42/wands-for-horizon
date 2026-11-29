@@ -1,0 +1,11 @@
+{
+  "item.wands_for_horizon.stone_wand": "Baguette en pierre",
+  "item.wands_for_horizon.iron_wand": "Baguette en fer",
+  "item.wands_for_horizon.diamond_wand": "Baguette en diamant",
+  "item.wands_for_horizon.netherite_wand": "Baguette en netherite",
+  "item.wands_for_horizon.unbreakable_wand": "Baguette incassable",
+  "key.wands_for_horizon.mode": "Mode suivant",
+  "key.wands_for_horizon.undo": "Annuler",
+  "key.wands_for_horizon.wheel": "Mode à la molette (maintenir)",
+  "key.categories.wands_for_horizon": "Wands for Horizon"
+}

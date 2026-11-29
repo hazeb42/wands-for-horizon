@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "builderswand:item/iron_wand"
+    "model": "wands_for_horizon:item/iron_wand"
   }
 }

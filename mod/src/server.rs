@@ -1,4 +1,4 @@
-// La moitié serveur de Builder's Wand : le mode et l'historique de chaque joueur, la pose au clic droit (§7), la
+// La moitié serveur de Wands for Horizon : le mode et l'historique de chaque joueur, la pose au clic droit (§7), la
 // casse au clic gauche (§8) et l'annulation (§9). Le calcul des coups (`plan`, `plan_break`, `preview`) ne fait que
 // lire : le client s'en sert aussi, pour savoir si la baguette agit et pour l'aperçu.
 
@@ -32,8 +32,8 @@ pub fn mode(uuid: u128) -> Mode {
     server(|s| s.modes.get(&uuid).copied().unwrap_or(Mode::DEFAULT))
 }
 
-/// `builderswand:mode` : le mode que le joueur a choisi (§5), pour ses coups suivants. Un code inconnu est ignoré,
-/// comme les messages invalides d'Ultimine : le joueur garde son mode, et sa connexion.
+/// `wands_for_horizon:mode` : le mode que le joueur a choisi (§5), pour ses coups suivants. Un code inconnu est ignoré,
+/// comme les messages invalides de Mine for Horizon : le joueur garde son mode, et sa connexion.
 pub fn on_mode(msg: ModeMsg, cx: &mut dyn IPayloadContext) -> Result<(), String> {
     let player = cx.player().map_err(|e| format!("{e:?}"))?;
     let Some(mode) = Mode::from_u8(msg.mode) else {
@@ -44,9 +44,9 @@ pub fn on_mode(msg: ModeMsg, cx: &mut dyn IPayloadContext) -> Result<(), String>
     Ok(())
 }
 
-/// `builderswand:shape_query` : le client demande si le bloc `block` est un cube plein. Il ne lit pas la forme d'un bloc
+/// `wands_for_horizon:shape_query` : le client demande si le bloc `block` est un cube plein. Il ne lit pas la forme d'un bloc
 /// qui n'est pas posé, et elle décide si le bloc de sa main gauche est un bloc de construction (§7.0, §7.1). La réponse,
-/// `builderswand:shape`, vient de la même lecture que celle de la pose (`view::read_full_cube`), dans le monde du joueur.
+/// `wands_for_horizon:shape`, vient de la même lecture que celle de la pose (`view::read_full_cube`), dans le monde du joueur.
 /// Un bloc inconnu, ou une forme que le jeu ne dit pas, n'a pas de réponse.
 pub fn on_shape_query(msg: ShapeQuery, cx: &mut dyn IPayloadContext) -> Result<(), String> {
     let player = cx.player().map_err(|e| format!("{e:?}"))?;
@@ -66,7 +66,7 @@ fn shape_of(host: &dyn Host, player: PlayerRef, id: &str) -> Option<bool> {
     view::read_full_cube(host, level, state, at)
 }
 
-/// `builderswand:undo` : un appui sur U (§9).
+/// `wands_for_horizon:undo` : un appui sur U (§9).
 pub fn on_undo(_msg: UndoMsg, cx: &mut dyn IPayloadContext) -> Result<(), String> {
     let player = cx.player().map_err(|e| format!("{e:?}"))?;
     let host = cx.server_host().map_err(|e| format!("{e:?}"))?;

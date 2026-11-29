@@ -18,7 +18,7 @@ passe, le 29 novembre 2026, les 89 tests du moteur et les 51 scénarios en jeu p
 
 | Baguette | Blocs par coup | Durabilité | Enchantabilité | `X` de la recette (et réparation à l'enclume) |
 |---|---|---|---|---|
-| Pierre (`builderswand:stone_wand`) | 9 | 131 | 5 | pierres, roche noire ou pierres des abîmes (`#minecraft:stone_tool_materials`) |
+| Pierre (`wands_for_horizon:stone_wand`) | 9 | 131 | 5 | pierres, roche noire ou pierres des abîmes (`#minecraft:stone_tool_materials`) |
 | Fer (`iron_wand`) | 27 | 250 | 14 | lingot de fer |
 | Diamant (`diamond_wand`) | 81 | 1561 | 10 | diamant |
 | Netherite (`netherite_wand`) | 243 | 2031 | 15 | lingot de netherite |
@@ -31,7 +31,7 @@ vanilla 26.3, qui l'emportaient à l'établi : la redstone évite le conflit (d�
 - Une seule baguette par case. La netherite résiste au feu et à la lave.
 - Enchantements : Solidité et Raccommodage. L'incassable ne s'use pas. Une baguette ne se casse jamais elle-même : à 1 de
   durabilité elle ne fait plus rien et le texte dit « Baguette usée » jusqu'à la réparation.
-- Noms : « Builder's Wand » en anglais, « Baguette de bâtisseur en pierre / en fer / … » et « incassable » en français.
+- Noms : « Stone Wand », « Iron Wand », « Diamond Wand », « Netherite Wand » et « Unbreakable Wand » en anglais, « Baguette en pierre / en fer / … » et « incassable » en français.
 
 ## En jeu
 
@@ -44,9 +44,9 @@ vanilla 26.3, qui l'emportaient à l'établi : la redstone évite le conflit (d�
 | **U** | Annule le dernier coup (jusqu'à 10, en mémoire du serveur, perdus à la déconnexion) |
 
 - Les trois touches (`mode` : M, `undo` : U, `wheel` : `²`, soit `key.keyboard.grave.accent`) se changent dans Options >
-  Commandes, catégorie « Builder's Wand ».
+  Commandes, catégorie « Wands for Horizon ».
 - **`²` est aussi la touche d'Ultimine.** Avec une baguette en main principale, Ultimine ne fait rien : ni forme, ni
-  contours, ni texte, ni bloc de plus cassé (Ultimine 0.2.1 teste l'id de l'objet, préfixe `builderswand:`). Avec tout autre
+  contours, ni texte, ni bloc de plus cassé (Ultimine 0.2.1 teste l'id de l'objet, préfixe `wands_for_horizon:`). Avec tout autre
   objet, `²` reste à Ultimine. Vérifié en jeu : Horizon donne la touche aux deux mods.
 - Le mode appartient au joueur, pas à la baguette. Il reste jusqu'à la fermeture du jeu, « Sans verrou » au départ.
 - Une baguette en main gauche ne fait rien. Un coffre, une porte ou un levier gardent leur action au clic droit ;
@@ -151,11 +151,11 @@ d'Horizon seulement, sans mixin.
 | `mod/src/view.rs` | Le monde et l'inventaire tels que le moteur les voit, côté client (aperçu) et côté serveur. |
 | `mod/src/server.rs` | Le mode et l'historique de chaque joueur, la pose au clic droit, la casse au clic gauche, l'annulation. |
 | `mod/src/client.rs` | Les touches, la molette, l'aperçu (contours et texte sous le viseur), l'infobulle. |
-| `mod/src/net.rs` | Les messages : du client au serveur, le mode (`builderswand:mode`) et U (`builderswand:undo`) ; la forme d'un bloc, que le client demande (`builderswand:shape_query`) et que le serveur lui dit (`builderswand:shape`). |
-| `mod/src/lib.rs` | `BuilderWand`, qui implémente `mod_api::Hooks`, et la macro `diag!` (sortie d'erreur du jeu). |
-| `mod/data/builderswand/` | Les cinq objets (`horizon/item/`, un bâton qui change de composants) et leurs recettes. |
+| `mod/src/net.rs` | Les messages : du client au serveur, le mode (`wands_for_horizon:mode`) et U (`wands_for_horizon:undo`) ; la forme d'un bloc, que le client demande (`wands_for_horizon:shape_query`) et que le serveur lui dit (`wands_for_horizon:shape`). |
+| `mod/src/lib.rs` | `WandsForHorizon`, qui implémente `mod_api::Hooks`, et la macro `diag!` (sortie d'erreur du jeu). |
+| `mod/data/wands_for_horizon/` | Les cinq objets (`horizon/item/`, un bâton qui change de composants) et leurs recettes. |
 | `mod/data/minecraft/tags/item/enchantable/durability.json` | Les quatre baguettes usables prennent Solidité et Raccommodage. |
-| `mod/assets/builderswand/` | Textures, modèles, définitions d'objets et langues (`fr_fr`, `en_us`, touches comprises). |
+| `mod/assets/wands_for_horizon/` | Textures, modèles, définitions d'objets et langues (`fr_fr`, `en_us`, touches comprises). |
 
 Le même code se construit en mod natif ou en WebAssembly. Pour le wasm, il n'utilise pas `std::time` : les délais se
 comptent en ticks.
@@ -178,15 +178,15 @@ Les deux scripts le recopient dans leur dossier de travail (`target/check/`, `ta
 
 - **Vérifier**, sans rien exécuter : `tools/check.sh` (`cargo check` pour l'hôte et pour wasm32, les règles du format, ce
   que le mod utilise de l'API).
-- **En `.hmod` :** `tools/hmod.sh` écrit `dist/builderswand.hmod`.
+- **En `.hmod` :** `tools/hmod.sh` écrit `dist/wands_for_horizon.hmod`.
 - `cargo-horizon-mod fits` ne marche pas non plus sans téléchargement : la preuve que le mod convient à `f1bb66f` est le
   scénario `mod_loaded` ci-dessous.
 
 ## Installer
 
 Rien de ce dépôt ne touche au jeu du joueur : l'installation se fait seulement avec son accord. Elle copie
-`dist/builderswand.hmod` et l'`ultimine.hmod` 0.2.1 (celui qui s'efface devant une baguette, construit par `tools/hmod.sh`
-du dépôt d'Ultimine) dans `~/.local/share/horizon/horizon-mods/`, et ajoute `mod.builderswand:true` à `horizon-mods.txt`.
+`dist/wands_for_horizon.hmod` et l'`ultimine.hmod` 0.2.1 (celui qui s'efface devant une baguette, construit par `tools/hmod.sh`
+du dépôt d'Ultimine) dans `~/.local/share/horizon/horizon-mods/`, et ajoute `mod.wands_for_horizon:true` à `horizon-mods.txt`.
 Avec l'Ultimine 0.2.0, Ultimine agit aussi quand une baguette est en main : ses contours et son texte se superposent à
 ceux de la baguette, il casse en plus les blocs voisins d'un minage à la main, et chargé avant la baguette il prend la
 molette (le mode ne change plus). Avec la 0.2.1, la baguette l'emporte dans les deux ordres de chargement.
@@ -196,21 +196,21 @@ molette (le mode ne change plus). Avec la 0.2.1, la baguette l'emporte dans les 
 - **Moteur :** `cargo test --manifest-path tests/engine/Cargo.toml`, avec le Rust du launcher.
 - **En jeu :** `tools/test_instance.sh play`, puis `python3 tools/e2e.py [scénarios]`, puis `tools/test_instance.sh stop`,
   avec `E2E_HOME` sur un dossier temporaire (par exemple `E2E_HOME=$PWD/target/e2e`). Le jeu de test est une copie de
-  `nightly-2026-11-22-f1bb66f` dans `E2E_HOME`, avec `dist/builderswand.hmod` : la fenêtre reste cachée, et ni le launcher
+  `nightly-2026-11-22-f1bb66f` dans `E2E_HOME`, avec `dist/wands_for_horizon.hmod` : la fenêtre reste cachée, et ni le launcher
   ni les données du joueur ne sont touchés. Chaque scénario réussi écrit `nom ok`, un échec `nom FAIL: …`, un scénario
-  qui ne peut pas tourner `nom SKIP: …`. `mod_loaded` vérifie que le jeu a chargé `builderswand`, sans panique ;
+  qui ne peut pas tourner `nom SKIP: …`. `mod_loaded` vérifie que le jeu a chargé `wands_for_horizon`, sans panique ;
   `wands_exist` les cinq objets (pile de 1, durabilité, enchantement, pas de combustion au four, recettes, fabrication de
   la baguette en pierre).
-- **Avec Ultimine :** `E2E_ULTIMINE=~/Documents/Claude/horizon-ultimine/dist/ultimine.hmod` charge aussi Ultimine. Les
-  scénarios `ultimine_still_works` (pioche en fer, `²`, ligne de 5 pierres : les 5 cassent) et
-  `ultimine_inert_with_wand` (baguette en main, `²` : la molette change le mode de la baguette et la barre d'objets ne
+- **Avec Ultimine :** `E2E_MINE=~/Documents/Claude/mine-for-horizon/dist/mine_for_horizon.hmod` charge aussi Ultimine. Les
+  scénarios `mine_still_works` (pioche en fer, `²`, ligne de 5 pierres : les 5 cassent) et
+  `mine_inert_with_wand` (baguette en main, `²` : la molette change le mode de la baguette et la barre d'objets ne
   défile pas, une rangée d'obsidienne minée à la main ne perd que le bloc visé) sont ignorés sans cette variable.
-  L'absence des contours et du texte d'Ultimine se lit à la main sur la capture `ultimine_wand` : le scénario ne la
+  L'absence des contours et du texte d'Ultimine se lit à la main sur la capture `mine_wand` : le scénario ne la
   vérifie pas.
   Pour les lancer, le jeu de test doit être démarré avec elle. Avec Ultimine chargé, `²` + molette avec un autre objet que
   la baguette va à Ultimine (la barre d'objets ne défile pas) : `mode_wheel` s'y adapte.
 - **Aperçu :** les textes et les contours ne se lisent qu'à l'écran. `preview_screens` écrit des captures dans
-  `E2E_HOME/shots/` (à lire à la main), `ultimine_*` aussi (`ultimine_wand`, `ultimine_pickaxe`).
+  `E2E_HOME/shots/` (à lire à la main), `mine_*` aussi (`mine_wand`, `mine_pickaxe`).
   `place_offhand_full_block` compare deux captures, la pierre en main gauche et un contrôle qui doit afficher la même
   chose : leurs pixels blanc pur (le texte et les contours blancs) doivent être les mêmes (il faut Pillow, `python3-pil`).
 - **Le surplus aux pieds :** `break_full_inventory` vérifie que ce qui ne rentre pas dans l'inventaire est à moins d'un

@@ -7,12 +7,12 @@
     "| R"
   ],
   "key": {
-    "X": "minecraft:diamond",
+    "X": "#minecraft:stone_tool_materials",
     "|": "minecraft:stick",
     "R": "minecraft:redstone"
   },
   "result": {
-    "id": "builderswand:diamond_wand",
+    "id": "wands_for_horizon:stone_wand",
     "count": 1
   }
 }

@@ -1,7 +1,7 @@
-// Les messages de Builder's Wand (§11). Du client vers le serveur : le mode du joueur (`builderswand:mode`) et l'appui
-// sur U (`builderswand:undo`). Et une question avec sa réponse : le client ne lit pas la forme d'un bloc qui n'est pas
-// posé, il demande au serveur si le bloc de sa main gauche est un cube plein (`builderswand:shape_query`), et le serveur
-// répond (`builderswand:shape`). Tous sont optionnels, comme ceux d'Ultimine : la connexion à un serveur sans le mod
+// Les messages de Wands for Horizon (§11). Du client vers le serveur : le mode du joueur (`wands_for_horizon:mode`) et l'appui
+// sur U (`wands_for_horizon:undo`). Et une question avec sa réponse : le client ne lit pas la forme d'un bloc qui n'est pas
+// posé, il demande au serveur si le bloc de sa main gauche est un cube plein (`wands_for_horizon:shape_query`), et le serveur
+// répond (`wands_for_horizon:shape`). Tous sont optionnels, comme ceux de Mine for Horizon : la connexion à un serveur sans le mod
 // marche, et ils ne partent pas.
 
 use crate::engine::Mode;
@@ -11,10 +11,10 @@ use std::sync::Mutex;
 
 /// La version du protocole des messages.
 pub const PROTOCOL: &str = "1";
-const CHANNEL_MODE: &str = "builderswand:mode";
-const CHANNEL_UNDO: &str = "builderswand:undo";
-const CHANNEL_SHAPE_QUERY: &str = "builderswand:shape_query";
-const CHANNEL_SHAPE: &str = "builderswand:shape";
+const CHANNEL_MODE: &str = "wands_for_horizon:mode";
+const CHANNEL_UNDO: &str = "wands_for_horizon:undo";
+const CHANNEL_SHAPE_QUERY: &str = "wands_for_horizon:shape_query";
+const CHANNEL_SHAPE: &str = "wands_for_horizon:shape";
 
 /// Le mode choisi par le joueur, par son code (`Mode::code`, de 0 à 6).
 #[derive(PayloadCodec)]

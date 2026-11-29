@@ -13,7 +13,7 @@ STAGE=$ROOT/target/hmod
 TOOL=${CARGO_HORIZON_MOD:-cargo-horizon-mod}
 
 mkdir -p "$STAGE"
-# Le SDK de mod/.horizon (copié du cache d'Ultimine, voir README) amorce le dossier de travail la première fois.
+# Le SDK de mod/.horizon (le SDK en cache, voir README) amorce le dossier de travail la première fois.
 if [ ! -e "$STAGE/.horizon" ] && [ -e "$ROOT/mod/.horizon" ]; then cp -a "$ROOT/mod/.horizon" "$STAGE/.horizon"; fi
 for part in src assets data icon.png; do
     rm -rf "${STAGE:?}/$part"

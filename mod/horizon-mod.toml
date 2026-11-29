@@ -1,7 +1,7 @@
-id = "builderswand"
-name = "Builder's Wand"
-version = "0.1.0"
-description = "Cinq baguettes qui prolongent ou retirent d'un coup une couche de blocs, avec aperçu, modes de verrouillage et annulation."
+id = "wands_for_horizon"
+name = "Wands for Horizon"
+version = "1.0.0"
+description = "Five wands that place or break a whole layer of blocks at once, with a preview, seven lock modes and undo."
 authors = []
 api = "0.2"
 side = "both"

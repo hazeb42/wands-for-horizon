@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/handheld",
   "textures": {
-    "layer0": "builderswand:item/iron_wand"
+    "layer0": "wands_for_horizon:item/iron_wand"
   }
 }

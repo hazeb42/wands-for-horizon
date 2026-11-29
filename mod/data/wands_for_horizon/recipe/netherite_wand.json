@@ -7,12 +7,12 @@
     "| R"
   ],
   "key": {
-    "X": "minecraft:iron_ingot",
+    "X": "minecraft:netherite_ingot",
     "|": "minecraft:stick",
     "R": "minecraft:redstone"
   },
   "result": {
-    "id": "builderswand:iron_wand",
+    "id": "wands_for_horizon:netherite_wand",
     "count": 1
   }
 }

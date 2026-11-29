@@ -1,6 +1,6 @@
-//! Builder's Wand pour Horizon : cinq baguettes qui prolongent ou retirent d'un coup une couche de
+//! Wands for Horizon : cinq baguettes qui prolongent ou retirent d'un coup une couche de
 //! blocs, avec un aperçu, sept modes de verrouillage et une annulation. Réécrit à partir du
-//! comportement de Better Builder's Wands, sans son code, sur l'API publique d'Horizon.
+//! comportement d'un mod de baguettes de construction de Minecraft, sans son code, sur l'API publique d'Horizon.
 //!
 //! - `engine.rs` : les couches, les modes, le paiement et l'annulation, sans rien du jeu
 //!   (tests/engine).
@@ -17,7 +17,7 @@
 /// (wasm32-unknown-unknown), la sortie d'erreur ne va nulle part : le message n'apparaît que dans un
 /// build natif. Le SDK n'envoie au jeu que le texte d'une panique, par une fonction qui n'est pas publique.
 macro_rules! diag {
-    ($($arg:tt)*) => { eprintln!("builderswand: {}", format_args!($($arg)*)) };
+    ($($arg:tt)*) => { eprintln!("wands_for_horizon: {}", format_args!($($arg)*)) };
 }
 
 mod client;
@@ -34,19 +34,19 @@ use mod_api::{RenderGuiPostEvent, RenderLevelStage, RenderLevelStageEvent, Serve
 
 /// Les cinq baguettes (§4).
 const WANDS: [&str; 5] = [
-    "builderswand:stone_wand",
-    "builderswand:iron_wand",
-    "builderswand:diamond_wand",
-    "builderswand:netherite_wand",
-    "builderswand:unbreakable_wand",
+    "wands_for_horizon:stone_wand",
+    "wands_for_horizon:iron_wand",
+    "wands_for_horizon:diamond_wand",
+    "wands_for_horizon:netherite_wand",
+    "wands_for_horizon:unbreakable_wand",
 ];
 
 #[derive(Default)]
-struct BuilderWand;
+struct WandsForHorizon;
 
 #[mod_api::horizon_mod]
-impl Hooks for BuilderWand {
-    /// Le comportement des baguettes, dont les objets viennent de data/builderswand/horizon/item/, les touches
+impl Hooks for WandsForHorizon {
+    /// Le comportement des baguettes, dont les objets viennent de data/wands_for_horizon/horizon/item/, les touches
     /// (Options > Commandes) et les deux messages.
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
         for id in WANDS {

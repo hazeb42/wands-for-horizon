@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "builderswand-engine-tests"
+name = "wands-for-horizon-engine-tests"
 version = "0.0.0"

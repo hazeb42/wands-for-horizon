@@ -52,7 +52,7 @@ pub fn props_of(host: &dyn Host, state: BlockState) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Ce que le serveur a dit au client de la forme des blocs (`builderswand:shape`), par id : un cube plein ou non. Le
+/// Ce que le serveur a dit au client de la forme des blocs (`wands_for_horizon:shape`), par id : un cube plein ou non. Le
 /// client ne lit pas la forme d'un bloc qui n'est pas posé (`read_full_cube`), le serveur si.
 static TOLD: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
 
@@ -439,7 +439,7 @@ pub fn is_ore(host: &dyn Host, block: BlockKey) -> bool {
     engine::is_ore(&block.id(host), &tags)
 }
 
-/// L'API ne lit pas `requiresCorrectToolForDrops`. Comme dans Ultimine : dans vanilla, presque tous les blocs à
+/// L'API ne lit pas `requiresCorrectToolForDrops`. Comme dans Mine for Horizon : dans vanilla, presque tous les blocs à
 /// miner à la pioche le demandent (pierres, minerais, obsidienne), et presque aucun autre.
 const NEEDS_TOOL_TAG: &str = "minecraft:mineable/pickaxe";
 
@@ -499,7 +499,7 @@ fn correct_for_drops(rules: &[ToolRule], targets: &dyn Fn(&str) -> bool) -> bool
 
 /// Le bloc `block` est-il récoltable par une baguette du matériau `tier` (§8.2) ? Oui s'il ne demande pas d'outil,
 /// ou si l'un des quatre outils vanilla de ce matériau (`vanilla_tools`) est le bon pour lui : la règle du bon
-/// outil d'Ultimine.
+/// outil de Mine for Horizon.
 pub fn harvestable(host: &dyn Host, block: BlockKey, tier: Tier) -> bool {
     let in_tag = |tag: &str| host.block_in_tag(block, tag) == Some(true);
     if !in_tag(NEEDS_TOOL_TAG) {

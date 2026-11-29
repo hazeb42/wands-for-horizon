@@ -1,4 +1,4 @@
-// La moitié client de Builder's Wand : les touches (§5), le mode du joueur et son envoi au serveur, l'appui sur U
+// La moitié client de Wands for Horizon : les touches (§5), le mode du joueur et son envoi au serveur, l'appui sur U
 // (§9), l'aperçu du bloc visé avec ses contours et son texte (§10), et l'infobulle des baguettes. Et ce que la
 // baguette fera du bloc visé, pour qu'un appui maintenu ne recommence pas un coup (§8.1). La forme du bloc de la main
 // gauche, que le client ne lit pas, est demandée au serveur.
@@ -12,8 +12,8 @@ use mod_api::{ItemStack, KeyRegistration, PlayerRef, Registrar, Text, WorldDepth
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-const MOD_ID: &str = "builderswand";
-/// Les trois touches, sous « Builder's Wand » dans Options > Commandes : leur id et leur touche par défaut.
+const MOD_ID: &str = "wands_for_horizon";
+/// Les trois touches, sous « Wands for Horizon » dans Options > Commandes : leur id et leur touche par défaut.
 const KEY_MODE: &str = "mode";
 const KEY_UNDO: &str = "undo";
 const KEY_WHEEL: &str = "wheel";
@@ -94,8 +94,8 @@ pub fn register_keys(r: &mut dyn Registrar) {
     for (id, key) in KEYS {
         r.register_key_mapping(
             KeyRegistration::new(id, key)
-                .label(&format!("key.builderswand.{id}"))
-                .category("key.categories.builderswand"),
+                .label(&format!("key.wands_for_horizon.{id}"))
+                .category("key.categories.wands_for_horizon"),
         );
     }
 }
@@ -148,7 +148,7 @@ fn ask_shape(host: &mut dyn ClientHost) {
     }
 }
 
-/// `builderswand:shape` : la réponse du serveur. Le client la retient, et l'aperçu se refait au tick suivant.
+/// `wands_for_horizon:shape` : la réponse du serveur. Le client la retient, et l'aperçu se refait au tick suivant.
 pub fn on_shape(msg: ShapeMsg, _cx: &mut dyn IPayloadContext) -> Result<(), String> {
     view::tell(msg.block, msg.full);
     client(|c| c.inputs = None);
@@ -166,7 +166,7 @@ fn send_mode(host: &mut dyn ClientHost) {
 }
 
 /// La molette, `²` enfoncée et une baguette en main principale (§5) : un cran vers le bas donne le mode suivant, un
-/// cran vers le haut le précédent, avec le cumul de la molette d'Ultimine. La barre d'objets ne défile pas.
+/// cran vers le haut le précédent, avec le cumul de la molette de Mine for Horizon. La barre d'objets ne défile pas.
 pub fn wheel(host: &mut dyn ClientHost, steps: f64) -> Flow {
     if steps == 0.0 || !host.playing() || !host.is_down(MOD_ID, KEY_WHEEL) || held_wand(&*host).is_none() {
         return Flow::Continue;
@@ -282,7 +282,7 @@ fn item_name(host: &dyn ClientHost, item: ItemKey) -> String {
     }
 }
 
-/// Le texte, centré sous le viseur, comme celui d'Ultimine (§10).
+/// Le texte, centré sous le viseur, comme celui de Mine for Horizon (§10).
 pub fn hud(draw: &mut dyn DrawContext) {
     let Some(label) = client(|c| c.label.clone()) else {
         return;
@@ -292,7 +292,7 @@ pub fn hud(draw: &mut dyn DrawContext) {
     draw.text(&label, [x, height / 2.0 + 12.0], LABEL_COLOR, true);
 }
 
-/// Les contours de l'aperçu, cachés par ce qui est devant, comme ceux d'Ultimine : les rouges, puis les blancs par
+/// Les contours de l'aperçu, cachés par ce qui est devant, comme ceux de Mine for Horizon : les rouges, puis les blancs par
 /// dessus, là où ils se touchent. Chaque bout est avancé de `TOWARD_CAMERA` vers la caméra : sur l'arête exacte, la
 /// ligne se battrait avec les faces des blocs.
 pub fn outline(draw: &mut dyn WorldDrawContext, camera: [f64; 3]) {

@@ -7,12 +7,12 @@
     "| R"
   ],
   "key": {
-    "X": "#minecraft:stone_tool_materials",
+    "X": "minecraft:nether_star",
     "|": "minecraft:stick",
     "R": "minecraft:redstone"
   },
   "result": {
-    "id": "builderswand:stone_wand",
+    "id": "wands_for_horizon:unbreakable_wand",
     "count": 1
   }
 }

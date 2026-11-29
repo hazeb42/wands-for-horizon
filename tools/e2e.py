@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scénarios en jeu de Builder's Wand : python3 tools/e2e.py [noms...]. Le jeu de test doit tourner
+"""Scénarios en jeu de Wands for Horizon : python3 tools/e2e.py [noms...]. Le jeu de test doit tourner
 (E2E_HOME=$PWD/target/e2e tools/test_instance.sh play). Chaque scénario réussi écrit « nom ok »."""
 import json
 import os
@@ -83,9 +83,9 @@ def hold(item: str) -> None:
     ctl("wait", 2)
 
 
-def with_ultimine() -> bool:
-    """Le jeu de test charge-t-il Ultimine aussi (`E2E_ULTIMINE`) ? Il prend alors `²` et la molette sans baguette."""
-    return bool(os.environ.get("E2E_ULTIMINE"))
+def with_mine() -> bool:
+    """Le jeu de test charge-t-il Mine for Horizon aussi (`E2E_MINE`) ? Il prend alors `²` et la molette sans baguette."""
+    return bool(os.environ.get("E2E_MINE"))
 
 
 def no_panic() -> None:
@@ -110,12 +110,12 @@ def loaded_mods() -> tuple[int, dict]:
 
 @scenario
 def mod_loaded():
-    """Le jeu de test charge dist/builderswand.hmod : l'arène se remet, le log le dit, rien n'a paniqué."""
+    """Le jeu de test charge dist/wands_for_horizon.hmod : l'arène se remet, le log le dit, rien n'a paniqué."""
     reset_arena()
     check(count(0, 200, 0, 40, 200, 40).get("stone") == 41 * 41, "le sol de l'arène n'est pas complet")
     number, ids = loaded_mods()
     check(number >= 1, "aucun mod wasm chargé")
-    check("builderswand" in ids, f"builderswand n'est pas chargé : {ids}")
+    check("wands_for_horizon" in ids, f"wands_for_horizon n'est pas chargé : {ids}")
     no_panic()
 
 
@@ -125,6 +125,14 @@ WANDS = {  # baguette : durabilité (None : incassable)
     "diamond": 1561,
     "netherite": 2031,
     "unbreakable": None,
+}
+# Le nom de chaque baguette dans un jeu en `en_us` : `/give` le rend entre crochets (« Gave 2 [Stone Wand] to … »).
+NAMES = {
+    "stone": "Stone Wand",
+    "iron": "Iron Wand",
+    "diamond": "Diamond Wand",
+    "netherite": "Netherite Wand",
+    "unbreakable": "Unbreakable Wand",
 }
 
 
@@ -157,10 +165,11 @@ def wands_exist():
     reset_arena("survival")
     ctl("command", "gamerule send_command_feedback true")
     for tier, durability in WANDS.items():
-        item = f"builderswand:{tier}_wand"
+        item = f"wands_for_horizon:{tier}_wand"
         ctl("command", "clear")
         reply = say(f"give @s {item} 2")
         check("Gave 2" in reply, f"/give {item} : {reply}")
+        check(f"[{NAMES[tier]}]" in reply, f"{tier} : le nom en en_us devrait être « {NAMES[tier]} » : {reply}")
         # Deux piles de 1 : `max_stack_size` vaut 1.
         found = stacks()
         check(
@@ -188,7 +197,7 @@ def wands_exist():
                 check("Applied enchantment" in reply, f"{tier} : {enchantment} a échoué : {reply}")
     # Une baguette n'est pas un combustible : le Maj-clic sur un four la laisse dans l'inventaire.
     ctl("command", "clear")
-    say("give @s builderswand:netherite_wand 1")
+    say("give @s wands_for_horizon:netherite_wand 1")
     try:
         open_block("furnace")
         ctl("click-slot", 0, "shift")
@@ -197,16 +206,16 @@ def wands_exist():
         ctl("close")
     ctl("wait", 2)
     check(fuel["item"] is None, f"la baguette en netherite est un combustible : {fuel}")
-    check([s["item"] for s in stacks()] == ["builderswand:netherite_wand"], f"la baguette a quitté l'inventaire : {stacks()}")
+    check([s["item"] for s in stacks()] == ["wands_for_horizon:netherite_wand"], f"la baguette a quitté l'inventaire : {stacks()}")
     # Les quatre autres recettes existent.
     for tier in ("iron", "diamond", "netherite", "unbreakable"):
-        ctl("command", f"recipe take @s builderswand:{tier}_wand")
-        reply = say(f"recipe give @s builderswand:{tier}_wand")
+        ctl("command", f"recipe take @s wands_for_horizon:{tier}_wand")
+        reply = say(f"recipe give @s wands_for_horizon:{tier}_wand")
         check("Unlocked 1 recipe" in reply, f"recette {tier} : {reply}")
     # La baguette en pierre se fabrique à l'établi : la pierre taillée en haut à droite (case 102), les bâtons au
     # centre et en bas à gauche (104, 106), la poudre de redstone en bas à droite (108).
     ctl("command", "clear")
-    ctl("command", "recipe take @s builderswand:stone_wand")
+    ctl("command", "recipe take @s wands_for_horizon:stone_wand")
     say("give @s minecraft:cobblestone 1")
     say("give @s minecraft:stick 2")
     say("give @s minecraft:redstone 1")
@@ -225,7 +234,7 @@ def wands_exist():
         result = next(s for s in ctl_json("screen")["slots"] if s["slot"] == 200)
         # La baguette, et non la lance vanilla dont la diagonale seule a le même motif.
         check(
-            result["item"] == "builderswand:stone_wand",
+            result["item"] == "wands_for_horizon:stone_wand",
             f"le résultat de l'établi est {result['item']}, pas la baguette en pierre",
         )
         ctl("click-slot", 200, "shift")
@@ -233,9 +242,40 @@ def wands_exist():
         ctl("close")
     ctl("wait", 2)  # le client n'a l'inventaire qu'un tick ou deux après
     check(
-        [s["item"] for s in stacks()] == ["builderswand:stone_wand"],
+        [s["item"] for s in stacks()] == ["wands_for_horizon:stone_wand"],
         f"la baguette fabriquée n'est pas dans l'inventaire : {stacks()}",
     )
+    no_panic()
+
+
+@scenario
+def wand_enchantable():
+    """Solidité et Raccommodage s'appliquent à une baguette en fer : l'étiquette `enchantable/durability` (dans
+    mod/data/minecraft/tags/item/enchantable/) porte l'id du mod. On relit les enchantements de la pile après la
+    commande, et un enchantement d'arme (Tranchant) reste refusé : l'étiquette ne rend pas la baguette enchantable à
+    tout."""
+    reset_arena("survival")
+    ctl("command", "gamerule send_command_feedback true")
+    item = "wands_for_horizon:iron_wand"
+    say(f"give @s {item} 1")
+    hold(item)
+
+    def enchantments() -> dict:
+        wand = next((s for s in stacks() if s["item"] == item), None)
+        check(wand is not None, f"la baguette n'est plus dans l'inventaire : {stacks()}")
+        return json.loads(wand.get("components") or "{}").get("minecraft:enchantments", {})
+
+    check(enchantments() == {}, f"la baguette neuve est déjà enchantée : {enchantments()}")
+    for enchantment in ("minecraft:unbreaking 3", "minecraft:mending 1"):
+        reply = say(f"enchant @s {enchantment}")
+        check("Applied enchantment" in reply, f"{enchantment} sur {item} : {reply}")
+    check(
+        enchantments() == {"minecraft:unbreaking": 3, "minecraft:mending": 1},
+        f"les enchantements de la baguette : {enchantments()}",
+    )
+    reply = say("enchant @s minecraft:sharpness 1")
+    check("cannot support" in reply, f"Tranchant aurait dû être refusé : {reply}")
+    check("minecraft:sharpness" not in enchantments(), f"Tranchant est sur la baguette : {enchantments()}")
     no_panic()
 
 
@@ -305,7 +345,7 @@ def place_floor():
     """Sans verrou, baguette en fer, 64 pierres : un clic sur le dessus d'un sol 5×5 pose 25 pierres au-dessus, en
     paie 25, use la baguette de 25 et ne joue qu'un son."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     before = heard(STONE_PLACE)
@@ -323,7 +363,7 @@ def place_floor():
 def place_limit():
     """La baguette en pierre pose au plus 9 blocs par coup, sur un sol 10×10."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     give("minecraft:stone", 64)
     ctl("fill", 16, 201, 12, 25, 201, 21, "stone")
     wand_click(20, 201, 14, "up")
@@ -338,7 +378,7 @@ def place_wall_offhand():
     """Des escaliers en chêne en main gauche, sur un mur de pierre 5×5 : les 25 cases posées sont des escaliers en
     chêne, payés par la main gauche."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     offhand("minecraft:oak_stairs", 64)
     ctl("fill", 18, 201, 13, 22, 205, 13, "stone")
     wand_click(20, 203, 13, "north")
@@ -354,7 +394,7 @@ def place_through_water_grass():
     dépasse le mur : les dalles de la main gauche y sont posées, celle de l'eau `waterlogged=true`, et la moitié
     haute des herbes part avec la basse. Le verre et la terre qui porte les herbes ferment leur case du mur."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     offhand("minecraft:stone_slab", 64)
     ctl("fill", 18, 201, 13, 22, 202, 13, "stone")
     for x, y, z in ((17, 201, 12), (18, 201, 11), (19, 201, 12)):
@@ -381,7 +421,7 @@ def place_sources():
     """Aucune pierre en vrac, 9 dans un bundle et 16 dans une shulker : les 25 sont posées, le bundle et la shulker
     sont vides après."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give('minecraft:bundle[bundle_contents=[{id:"minecraft:stone",count:9}]]')
     give('minecraft:shulker_box[container=[{slot:0,item:{id:"minecraft:stone",count:16}}]]')
     floor_5x5()
@@ -399,7 +439,7 @@ def place_sources():
 def place_not_enough():
     """10 pierres pour 25 cases : 10 sont posées."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 10)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -414,7 +454,7 @@ def place_durability_limit():
     """Une baguette en fer à 6 de durabilité pose 5 blocs sur 25 cases, en paie 5 et finit à 1 : elle ne se casse
     jamais elle-même (§6.4)."""
     reset_arena("survival")
-    hold("builderswand:iron_wand[damage=244]")
+    hold("wands_for_horizon:iron_wand[damage=244]")
     check(held().get("durability_left") == 6, f"durabilité de départ : {held()}")
     give("minecraft:stone", 64)
     floor_5x5()
@@ -430,7 +470,7 @@ def place_double_slab_cost():
     """Une dalle double coûte 2 dalles (§7.5) : sur un sol de dalles doubles, avec 3 dalles, une seule dalle double est
     posée, 2 dalles sont prises et 1 reste."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone_slab", 3)
     ctl("command", "fill 18 201 12 22 201 16 minecraft:stone_slab[type=double]")
     wand_click(20, 201, 14, "up")
@@ -447,7 +487,7 @@ def place_player_cells_excluded():
     """Point de vigilance 1 : le joueur debout sur le sol 5×5, à cheval sur deux cases (x = 20.0). Ses deux cases restent
     vides, les 23 autres sont posées : il n'est jamais enfermé."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     ctl("tp", 20.0, 202, 14.5)
@@ -466,7 +506,7 @@ def place_player_cells_excluded():
 def place_worn():
     """Une baguette en fer à 1 de durabilité ne pose rien et affiche « Baguette usée »."""
     reset_arena("survival")
-    hold("builderswand:iron_wand[damage=249]")
+    hold("wands_for_horizon:iron_wand[damage=249]")
     check(held().get("durability_left") == 1, f"durabilité de départ : {held()}")
     give("minecraft:stone", 64)
     floor_5x5()
@@ -486,7 +526,7 @@ def chest_still_opens():
     """Un clic droit sur un coffre, baguette en main, ouvre le coffre et ne pose rien. Accroupi, la baguette est
     utilisée : le coffre est refusé (entité de bloc), rien n'est posé et aucun écran ne s'ouvre."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     ctl("setblock", 20, 201, 12, "chest")
     ctl("wait", 3)
@@ -516,7 +556,7 @@ def chest_still_opens():
 def creative_free():
     """En créatif, la baguette pose sans rien consommer ni s'user."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -530,7 +570,7 @@ def creative_free():
 def torch_target_refused():
     """Une torche n'est pas un bloc de construction : un clic dessus ne fait rien, même avec des torches à poser."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:torch", 64)
     ctl("setblock", 20, 201, 12, "torch")
     ctl("wait", 3)
@@ -546,7 +586,7 @@ def place_hold_no_repeat():
     d'usure. Le viseur passe alors sur la couche posée, que la baguette prolongerait, mais l'appui maintenu ne recommence
     pas : un coup par appui, comme la casse (§8.1). Un nouveau clic, lui, pose."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     state = hold_use(20, 201, 14, "up", 40)
@@ -577,7 +617,7 @@ def place_offhand_full_block():
       mêmes contours : leurs pixels blancs purs (le texte, les contours blancs) sont les mêmes. Les captures se lisent
       aussi à la main."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     ctl("command", "item replace entity @s inventory.0 with minecraft:stone_bricks 64")
     ctl("fill", 18, 201, 12, 22, 201, 16, "stone_bricks")
     ctl("wait", 3)
@@ -653,7 +693,7 @@ def break_stone():
     """Baguette en pierre, sol de pierre 5×5 : un clic gauche sur le dessus casse d'un coup 9 cases, dont le bloc
     visé, rend 9 pierres dans l'inventaire, use la baguette de 9 et ne joue qu'un son de casse (§8.1, §8.3)."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     floor_5x5()
     before = heard(STONE_BREAK)
     wand_attack(20, 201, 14, "up")
@@ -672,7 +712,7 @@ def break_stone():
 def break_glass_keeps_glass():
     """Un mur de verre 5×5, baguette en fer : les 25 cases cassées rendent 25 blocs de verre, pas rien (§8.3)."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     ctl("fill", 18, 201, 13, 22, 205, 13, "glass")
     wand_attack(20, 203, 13, "north")
     check(count(18, 201, 13, 22, 205, 13) == {}, f"mur après la casse : {count(18, 201, 13, 22, 205, 13)}")
@@ -687,7 +727,7 @@ def break_tier_refused():
     """De l'obsidienne et une baguette en fer, qui ne la récolte pas (§8.2) : le clic gauche maintenu 1 s mine à la
     main, lentement, et aucune case n'est vide."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     ctl("fill", 18, 201, 12, 22, 201, 16, "obsidian")
     mining = hold_attack(20, 201, 14, "up", 20)["mining"]
     check(mining is not None and mining["progress"] > 0, f"pas de minage à la main : {mining}")
@@ -702,7 +742,7 @@ def break_ore_loot():
     """3 minerais de diamant et une baguette en diamant : le butin d'une pioche en diamant sans enchantement, soit
     3 diamants (sans Fortune) dans l'inventaire et de l'XP, et aucun bloc de minerai (§8.3)."""
     reset_arena("survival")
-    hold("builderswand:diamond_wand")
+    hold("wands_for_horizon:diamond_wand")
     ctl("fill", 19, 201, 14, 21, 201, 14, "diamond_ore")
     before = experience()
     wand_attack(20, 201, 14, "up")
@@ -721,7 +761,7 @@ def break_chest_refused():
     """Un coffre plein n'est jamais cassé par la baguette (§3, §8.1) : le clic gauche maintenu 1 s le mine à la main,
     sans le casser, et son contenu reste dedans."""
     reset_arena("survival")
-    hold("builderswand:netherite_wand")
+    hold("wands_for_horizon:netherite_wand")
     ctl("setblock", 20, 201, 12, "chest")
     ctl("container", 20, 201, 12, "diamond", 5)
     mining = hold_attack(20, 201, 12, "up", 20)["mining"]
@@ -740,7 +780,7 @@ def break_hold_no_repeat():
     n'en casse qu'une couche. Le viseur passe alors sur le second, que la baguette casserait, mais l'appui maintenu
     ne recommence pas et ne mine pas (§8.1) ; un nouveau clic, lui, le casse."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     ctl("fill", 18, 201, 13, 22, 205, 14, "stone")
     state = hold_attack(20, 203, 13, "north", 40)
     check(count(18, 201, 13, 22, 205, 13) == {"stone": 16}, f"premier mur : {count(18, 201, 13, 22, 205, 13)}")
@@ -762,7 +802,7 @@ def break_full_inventory():
     """Inventaire plein, sauf 4 places dans une pile de pierre : 4 des 9 pierres complètent la pile, les 5 autres
     tombent aux pieds du joueur (§8.3)."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     give("minecraft:stone", 60)
     give("minecraft:dirt", 34 * 64)
     check(len(stacks()) == 36, f"l'inventaire n'est pas plein : {len(stacks())} piles")
@@ -784,7 +824,7 @@ def break_full_inventory():
 def break_creative():
     """En créatif, la baguette casse la même couche, sans rien donner ni s'user, avec un seul son de casse (§8.1)."""
     reset_arena("creative")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     floor_5x5()
     before = heard(STONE_BREAK)
     wand_attack(20, 201, 14, "up")
@@ -824,7 +864,7 @@ def all_stone() -> int:
 def undo_place():
     """Une pose de 25 pierres, puis U : les 25 cases sont vides, les 25 pierres reviennent, l'usure reste (§9)."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -844,7 +884,7 @@ def undo_no_dupe():
     pioche en main. Les 24 restantes sont retirées et rendues, pas la 25e : la pierre du joueur (inventaire et sol)
     fait 63, les 64 du départ moins celle que la main a cassée, rien de plus."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     ctl("command", "item replace entity @s hotbar.1 with minecraft:iron_pickaxe")
     give("minecraft:stone", 64)
     floor_5x5()
@@ -866,7 +906,7 @@ def undo_break():
     """Une casse de 9 pierres, puis U : les 9 cases reprennent leur pierre, l'inventaire en perd 9, l'usure reste
     (§9)."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     give("minecraft:stone", 10)
     floor_5x5()
     wand_attack(20, 201, 14, "up")
@@ -885,7 +925,7 @@ def undo_break_short():
     """Une casse de 9 pierres, dont 5 quittent ensuite l'inventaire : U ne remet que les 4 qu'il paie, et aucune case
     sans son objet (§9)."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     floor_5x5()
     wand_attack(20, 201, 14, "up")
     check(item_count("minecraft:stone") == 9, f"pierres après la casse : {item_count('minecraft:stone')}")
@@ -905,7 +945,7 @@ def undo_ore_not_restored():
     de diamant se cassent en deux coups, baguette en diamant. Le premier U, sur le minerai, ne remet rien et ne
     reprend pas le diamant (« Annulé : 0 blocs sur 1 ») ; le second remet les 2 pierres."""
     reset_arena("survival")
-    hold("builderswand:diamond_wand")
+    hold("wands_for_horizon:diamond_wand")
     ctl("fill", 18, 201, 14, 19, 201, 14, "stone")
     ctl("setblock", 21, 201, 14, "diamond_ore")
     wand_attack(19, 201, 14, "up")
@@ -931,7 +971,7 @@ def undo_water():
     """#49 : devant un mur de pierre 5×2, une source d'eau tenue par du verre. La pose de pierre la remplit avec 8
     autres cases, puis U : la source revient dans sa case, les autres cases sont vides."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     ctl("fill", 18, 201, 13, 22, 202, 13, "stone")
     for x, y, z in ((17, 201, 12), (18, 201, 11), (19, 201, 12)):
@@ -956,7 +996,7 @@ def undo_ten():
     pour viser la nouvelle face), puis 11 appuis sur U : les 10 dernières poses sont annulées, une par appui, et le
     11e dit « Rien à annuler ». La première pose reste (§9)."""
     reset_arena("survival")
-    hold("builderswand:stone_wand")
+    hold("wands_for_horizon:stone_wand")
     give("minecraft:stone", 64)
     ctl("setblock", 31, 202, 13, "stone")
     for x in range(31, 20, -1):
@@ -982,7 +1022,7 @@ def undo_relog_and_dimension():
     """Point de vigilance 5. Une pose, puis le monde quitté et rouvert : U dit « Rien à annuler », sans rien rendre ni
     retirer. Une autre pose, puis le Nether : U dit « Rien à annuler » ; de retour dans l'Overworld, U l'annule."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -997,7 +1037,7 @@ def undo_relog_and_dimension():
     check(item_count("minecraft:stone") == 39, f"pierres après la reconnexion : {item_count('minecraft:stone')}")
 
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -1032,7 +1072,7 @@ def undo_stairs_shape():
     """Des escaliers posés devant un mur, puis, à la main, un escalier derrière celui du bout, qui le change en coin
     intérieur : U retire quand même les 25, car la forme ne compte pas (§9). L'escalier posé à la main reste."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     offhand("minecraft:oak_stairs", 64)
     ctl("fill", 18, 201, 13, 22, 205, 13, "stone")
     wand_click(20, 203, 13, "north")
@@ -1054,7 +1094,7 @@ def undo_stairs_shape():
 def undo_creative():
     """#31 : en créatif, U retire une pose sans rien rendre, et remet une casse sans rien reprendre (§9)."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
     floor_5x5()
     wand_click(20, 201, 14, "up")
@@ -1141,7 +1181,7 @@ def restore_mode() -> None:
     """Remet Sans verrou, le mode des autres scénarios."""
     ctl("release")
     ctl("command", "gamemode creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     set_mode("Sans verrou")
 
 
@@ -1150,7 +1190,7 @@ def mode_key():
     """M passe au mode suivant (§5) : le jeu démarre en Sans verrou, et sept appuis font passer le serveur par les
     sept modes, dans l'ordre de §6.3, jusqu'à Sans verrou."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     start = server_mode()
     seen = []
     try:
@@ -1180,10 +1220,10 @@ def wheel_notch(steps: int) -> int:
 @scenario
 def mode_wheel():
     """`²` maintenue, baguette en main, la molette change de mode (§5) : un cran vers le bas donne le mode suivant, un
-    cran vers le haut le précédent, et la barre d'objets ne défile pas. Une pierre en main, elle défile (sauf avec Ultimine,
+    cran vers le haut le précédent, et la barre d'objets ne défile pas. Une pierre en main, elle défile (sauf avec Mine for Horizon,
     pour qui `²` et la molette restent la forme)."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     try:
         start = server_mode()
         selected_down = wheel_notch(-1)
@@ -1192,9 +1232,9 @@ def mode_wheel():
         up = server_mode()
         hold("minecraft:stone")
         selected_stone = wheel_notch(-1)
-        if with_ultimine():
-            wheel_notch(1)  # `²` et la molette sont à Ultimine avec une pierre : un cran de retour lui rend sa forme
-        hold("builderswand:iron_wand")
+        if with_mine():
+            wheel_notch(1)  # `²` et la molette sont à Mine for Horizon avec une pierre : un cran de retour lui rend sa forme
+        hold("wands_for_horizon:iron_wand")
         after_stone = server_mode()
     finally:
         restore_mode()
@@ -1202,8 +1242,8 @@ def mode_wheel():
     check(down == "Nord-Sud", f"un cran vers le bas : {down} au lieu de Nord-Sud")
     check(up == "Sans verrou", f"un cran vers le haut : {up} au lieu de Sans verrou")
     check(selected_down == 1 and selected_up == 1, f"la barre d'objets a défilé : cases {selected_down}, {selected_up}")
-    # Une pierre en main, la molette est au jeu (la barre défile), ou à Ultimine s'il est chargé (elle ne défile pas).
-    expected = 1 if with_ultimine() else 2
+    # Une pierre en main, la molette est au jeu (la barre défile), ou à Mine for Horizon s'il est chargé (elle ne défile pas).
+    expected = 1 if with_mine() else 2
     check(selected_stone == expected, f"une pierre en main : case {selected_stone} au lieu de {expected}")
     check(after_stone == "Sans verrou", f"une pierre en main, le mode a changé : {after_stone}")
     no_panic()
@@ -1215,7 +1255,7 @@ def mode_applies_to_server():
     droit part au tick suivant, en survie : seule une ligne est-ouest est posée, le serveur applique le mode
     affiché."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     try:
         set_mode("Nord-Sud + vertical")
         ctl("command", "gamemode survival")
@@ -1243,7 +1283,7 @@ def mode_after_relog():
     """Le mode reste celui du client jusqu'à la fermeture du jeu (§5). Le serveur l'oublie à la déconnexion et le
     reçoit à la connexion : en Est-Ouest, le monde quitté et rouvert, il pose toujours en Est-Ouest."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     try:
         set_mode("Est-Ouest")
         ctl("disconnect")
@@ -1251,7 +1291,7 @@ def mode_after_relog():
         ctl("wait-ready")
         ctl("wait", 20)
         reset_arena("creative")
-        hold("builderswand:iron_wand")
+        hold("wands_for_horizon:iron_wand")
         after = server_mode()
     finally:
         restore_mode()
@@ -1264,7 +1304,7 @@ def mode_break_agrees():
     """Le client juge la casse avec le mode affiché, comme le serveur (§8.1) : en Horizontal, la baguette ne fait rien
     sur un sol, et le bouton gauche maintenu y mine à la main au lieu d'être annulé."""
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     try:
         set_mode("Horizontal")
         ctl("command", "gamemode survival")
@@ -1318,7 +1358,7 @@ def preview_screens():
     - preview_wall : Est-Ouest + vertical sur un mur face nord → « Est-Ouest + vertical · pose 25 · casse 25 » ;
     - preview_worn : à 1 de durabilité → « Baguette usée »."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 10)
     floor_5x5()
     # Debout sur un bloc derrière le sol, pour le voir d'en haut, à portée.
@@ -1357,7 +1397,7 @@ def preview_screens():
     finally:
         restore_mode()
     reset_arena("survival")
-    hold("builderswand:iron_wand[damage=249]")
+    hold("wands_for_horizon:iron_wand[damage=249]")
     floor_5x5()
     ctl("wait", 3)
     ctl("look-at", "block", 20, 201, 14, "up")
@@ -1391,7 +1431,7 @@ CONTEXTS = {
     "barrière du Nether et dalle double": ("nether_brick_fence", "oak_slab[type=double]", []),
     "eau": ("stone", "air", [(1, 0, "water")]),
 }
-FENCE_HOTBAR = ["builderswand:iron_wand", "oak_fence", "glass_pane", "stone_brick_wall"]
+FENCE_HOTBAR = ["wands_for_horizon:iron_wand", "oak_fence", "glass_pane", "stone_brick_wall"]
 FENCE_KINDS = ["nether_brick_fence", "iron_bars", "copper_bars", "red_stained_glass_pane", "mud_brick_wall"]
 
 
@@ -1502,7 +1542,7 @@ def place_fence_kinds():
     """Les autres blocs de ces familles se posent comme à la main aussi : la barrière du Nether (qui ne se joint pas aux
     barrières en bois), les barreaux de fer et de cuivre, une vitre teintée, un muret de brique de boue."""
     reset_arena("creative")
-    for slot, item in enumerate(["builderswand:iron_wand", *FENCE_KINDS]):
+    for slot, item in enumerate(["wands_for_horizon:iron_wand", *FENCE_KINDS]):
         ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
     ctl("wait", 2)
     for block in FENCE_KINDS:
@@ -1605,7 +1645,7 @@ def place_fence_survival():
     même si un voisin posé à la main a changé les connexions du bout (§9 : la forme ne compte pas), les 5 sont retirées
     et rendues, et la barrière posée à la main reste."""
     reset_arena("survival")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     give("minecraft:oak_fence", 20)
     ctl("fill", 18, 201, 13, 22, 201, 13, "oak_fence")
     wand_click(20, 201, 13, "north")
@@ -1734,17 +1774,17 @@ def place_fence_patch():
     no_panic()
 
 
-# --- Ultimine (§5) ----------------------------------------------------------------------------
-# Les deux mods se partagent `²` (touche `wheel` de Builder's Wand, touche d'Ultimine, même défaut). Ces scénarios
-# demandent le jeu de test avec Ultimine : `E2E_ULTIMINE=<ultimine.hmod> tools/test_instance.sh play`. Ultimine ne
+# --- Mine for Horizon (§5) ----------------------------------------------------------------------------
+# Les deux mods se partagent `²` (touche `wheel` de Wands for Horizon, touche de Mine for Horizon, même défaut). Ces scénarios
+# demandent le jeu de test avec Mine for Horizon : `E2E_MINE=<mine_for_horizon.hmod> tools/test_instance.sh play`. Mine for Horizon ne
 # fait rien avec une baguette en main principale ; avec tout autre objet, il agit comme seul.
 
 
-def need_ultimine() -> None:
-    if not with_ultimine():
-        raise Skip("E2E_ULTIMINE n'est pas défini : le jeu de test n'a pas Ultimine")
+def need_mine() -> None:
+    if not with_mine():
+        raise Skip("E2E_MINE n'est pas défini : le jeu de test n'a pas Mine for Horizon")
     _, ids = loaded_mods()
-    check("ultimine" in ids, f"ultimine n'est pas chargé : {ids}")
+    check("mine_for_horizon" in ids, f"mine_for_horizon n'est pas chargé : {ids}")
 
 
 def shot_clean(name: str) -> None:
@@ -1755,11 +1795,11 @@ def shot_clean(name: str) -> None:
 
 
 @scenario
-def ultimine_still_works():
+def mine_still_works():
     """Une pioche en fer, `²` maintenue et une ligne de 5 pierres, en survie : les 5 cassent d'un seul minage, comme
     avant (forme « Libre », celle du départ). Il passe aussi après le suivant, qui tourne la molette `²` : la forme
-    d'Ultimine n'a pas bougé."""
-    need_ultimine()
+    de Mine for Horizon n'a pas bougé."""
+    need_mine()
     reset_arena("survival")
     hold("minecraft:iron_pickaxe")
     ctl("fill", 20, 202, 14, 20, 202, 18, "stone")
@@ -1768,29 +1808,29 @@ def ultimine_still_works():
         ctl("wait", 3)
         ctl("look-at", "block", 20, 202, 14, "north")
         ctl("wait", 3)
-        shot_clean("ultimine_pickaxe")
+        shot_clean("mine_pickaxe")
         ctl_json("break", 20, 202, 14, "--timeout", 40)
         ctl("wait", 3)
     finally:
         ctl("key", WHEEL_KEY, "up")
         ctl("wait", 2)
     left = count(20, 202, 14, 20, 202, 18)
-    check(left == {}, f"il reste {left} : Ultimine doit casser les 5 pierres")
+    check(left == {}, f"il reste {left} : Mine for Horizon doit casser les 5 pierres")
     no_panic()
 
 
 @scenario
-def ultimine_inert_with_wand():
-    """Une baguette en main principale et `²` maintenue : Ultimine ne fait rien. Ce que le scénario vérifie :
+def mine_inert_with_wand():
+    """Une baguette en main principale et `²` maintenue : Mine for Horizon ne fait rien. Ce que le scénario vérifie :
     - la molette change le mode de la baguette (lu par ce que le serveur pose), et la barre d'objets ne défile pas ;
     - une rangée de 5 blocs d'obsidienne, minée à la main (en Horizontal, la baguette ne fait rien sur un sol) : seul le
-      bloc visé casse, en créatif où Ultimine casse toute la rangée sinon.
-    La capture ultimine_wand se lit à la main, le scénario ne la vérifie pas : ni texte ni contours d'Ultimine n'y sont
-    attendus, seulement le texte de la baguette sous le viseur. `diag!` ne dit rien d'un mod wasm : l'absence d'Ultimine
+      bloc visé casse, en créatif où Mine for Horizon casse toute la rangée sinon.
+    La capture mine_wand se lit à la main, le scénario ne la vérifie pas : ni texte ni contours de Mine for Horizon n'y sont
+    attendus, seulement le texte de la baguette sous le viseur. `diag!` ne dit rien d'un mod wasm : l'absence de Mine for Horizon
     se lit à ces effets."""
-    need_ultimine()
+    need_mine()
     reset_arena("creative")
-    hold("builderswand:iron_wand")
+    hold("wands_for_horizon:iron_wand")
     try:
         start = server_mode()
         selected = wheel_notch(-1)
@@ -1804,7 +1844,7 @@ def ultimine_inert_with_wand():
         try:
             ctl("wait", 3)
             ctl("look-at", "block", 20, 201, 14, "up")
-            shot_clean("ultimine_wand")
+            shot_clean("mine_wand")
             ctl("mouse", "left", "click")
             ctl("wait", 4)
         finally:

@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/handheld",
   "textures": {
-    "layer0": "builderswand:item/unbreakable_wand"
+    "layer0": "wands_for_horizon:item/stone_wand"
   }
 }

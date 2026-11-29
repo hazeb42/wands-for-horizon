@@ -1,9 +1,9 @@
 {
   "replace": false,
   "values": [
-    "builderswand:stone_wand",
-    "builderswand:iron_wand",
-    "builderswand:diamond_wand",
-    "builderswand:netherite_wand"
+    "wands_for_horizon:stone_wand",
+    "wands_for_horizon:iron_wand",
+    "wands_for_horizon:diamond_wand",
+    "wands_for_horizon:netherite_wand"
   ]
 }

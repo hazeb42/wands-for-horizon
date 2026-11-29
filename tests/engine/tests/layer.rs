@@ -259,11 +259,11 @@ fn mode_names_fr() {
 #[test]
 fn tiers() {
     let items = [
-        ("builderswand:stone_wand", Tier::Stone, 9, true),
-        ("builderswand:iron_wand", Tier::Iron, 27, true),
-        ("builderswand:diamond_wand", Tier::Diamond, 81, true),
-        ("builderswand:netherite_wand", Tier::Netherite, 243, true),
-        ("builderswand:unbreakable_wand", Tier::Unbreakable, 4096, false),
+        ("wands_for_horizon:stone_wand", Tier::Stone, 9, true),
+        ("wands_for_horizon:iron_wand", Tier::Iron, 27, true),
+        ("wands_for_horizon:diamond_wand", Tier::Diamond, 81, true),
+        ("wands_for_horizon:netherite_wand", Tier::Netherite, 243, true),
+        ("wands_for_horizon:unbreakable_wand", Tier::Unbreakable, 4096, false),
     ];
     for (id, tier, per_use, damageable) in items {
         assert_eq!(Tier::from_item(id), Some(tier), "{id}");
@@ -271,7 +271,7 @@ fn tiers() {
         assert_eq!(tier.damageable(), damageable, "{id}");
     }
     assert_eq!(Tier::from_item("minecraft:stick"), None);
-    assert_eq!(Tier::from_item("builderswand:wooden_wand"), None);
+    assert_eq!(Tier::from_item("wands_for_horizon:wooden_wand"), None);
     assert_eq!(Tier::from_item(""), None);
 }
 
