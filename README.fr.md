@@ -26,7 +26,7 @@ fenêtre du launcher), puis activez le mod dans Options > Mods. Il le faut sur l
 ### Poser
 
 - La baguette pose le bloc de votre main gauche s'il fait partie des blocs pris en charge, sinon une copie du bloc visé.
-  Si vous visez de l'herbe, du mycélium ou du podzol sans avoir ce bloc, elle prend de la terre.
+  En survie, si vous visez de l'herbe, du mycélium ou du podzol sans avoir ce bloc, elle prend de la terre.
 - Les blocs viennent de l'inventaire principal, de la barre d'objets, des bundles, des shulker boxes, puis de la main
   gauche. Chaque bloc coûte 1 objet (2 pour une dalle double) et 1 point de durabilité. En créatif, rien n'est consommé.
 - Blocs pris en charge : blocs pleins simples (pierre, planches, verre, laine, etc.), dalles, escaliers, bûches et piliers, feuilles, blocs d'herbe, et les barrières,
@@ -39,7 +39,8 @@ fenêtre du launcher), puis activez le mod dans Options > Mods. Il le faut sur l
 ### Casser
 
 - La baguette casse les blocs pris en charge et les minerais que les outils de vanilla de son matériau récoltent (la
-  baguette incassable compte comme de la netherite). Sur le reste, le clic gauche mine lentement, comme à main nue.
+  baguette incassable compte comme de la netherite). Sur le reste, le clic gauche agit comme à main nue :
+  minage lent en survie, casse immédiate habituelle en créatif.
 - Un bloc pris en charge rend le bloc lui-même (2 dalles pour une dalle double), comme avec Toucher de soie. Un minerai
   donne le butin et l'XP d'une pioche non enchantée du matériau de la baguette. Les objets vont dans l'inventaire ; le
   surplus tombe à vos pieds. En créatif, la casse ne donne rien et n'use pas la baguette.
@@ -81,7 +82,7 @@ Vous commencez en « Sans verrou ». Le mode appartient au joueur, pas à la bag
 | **U** | Annuler |
 
 Les trois touches se changent dans Options > Commandes, catégorie « Wands for Horizon ». L'infobulle de la baguette
-indique le mode et les touches.
+indique le mode, et les touches pour changer de mode et annuler (pas celle de la molette).
 
 La touche par défaut de la molette est aussi celle de [Mine for Horizon](https://github.com/hazeb42/mine-for-horizon).
 Avec une baguette en main principale, Mine for Horizon ne fait rien : la touche est à la baguette.
@@ -123,15 +124,20 @@ Les cinq baguettes ont la même forme à l'établi (le miroir marche aussi) :
 
 ## Limites connues
 
-- **Pas d'événements de pose, pas de contrôle de la protection du spawn.** Les blocs écrits par la baguette ne
-  déclenchent pas les événements de pose des autres mods. Sur un serveur dédié, la protection du spawn n'est pas vérifiée
-  sur les cases d'une couche autres que la case visée. Sans effet en solo ou en LAN.
+- **Les autres mods ne voient pas les changements de la baguette comme des changements ordinaires.** Les blocs écrits par
+  la baguette ne déclenchent pas les événements de pose des autres mods. Les blocs cassés à la baguette n'atteignent pas
+  non plus leurs événements de casse : la baguette annule le clic gauche et retire les blocs directement du monde. Cela
+  vaut aussi pour les mods de protection qui s'appuient sur ces événements.
+- **Le mod ne contrôle pas la protection du spawn.** Il ne fait lui-même aucun contrôle de la protection du spawn pour la
+  couche qu'il pose ou casse. Cette protection ne concerne que les serveurs dédiés, pas le solo ni le LAN.
 - **Barrières, vitres, barreaux et murets :** seuls ceux de vanilla sont posés ou cassés. Les vitres et barreaux d'autres
   mods ne sont pas reconnus comme voisins, et les murets d'autres mods seulement s'ils sont dans le tag
   `minecraft:walls`. Si le jeu ne sait pas dire ce qu'est un voisin (par exemple un chunk pas chargé), la case n'est pas
   posée et ne coûte rien.
-- **Blocs non pris en charge :** torches, plantes, cultures, tapis, neige, boutons, leviers, rails, éléments de redstone,
-  trappes, portillons, blocs avec une entité de bloc et blocs sur plusieurs cases.
+- **Blocs non pris en charge :** torches, plantes, cultures, tapis, couches de neige (les blocs de neige sont pris en
+  charge), boutons, leviers, rails, poudre de redstone, répéteurs, comparateurs, lampes à redstone et pistons (les blocs
+  de redstone sont pris en charge), trappes, portillons, blocs avec une entité de bloc et blocs sur plusieurs cases. La
+  baguette ne peut pas poser de minerai de redstone, mais elle le casse comme les autres minerais.
 - **L'aperçu peut différer du résultat** près des cadres et des tableaux, et contre la bordure du monde. C'est le serveur
   qui décide. Juste après avoir pris un nouveau bloc plein en main gauche, le texte ne montre que le mode pendant un ou
   deux ticks, sans contour ; un clic droit pendant ce temps est tranché par le serveur.
@@ -146,16 +152,12 @@ Il faut :
 
 - Rust 1.99.1 avec le composant `rust-src` (utilisé par le build WebAssembly) ;
 - Python 3.11 ou plus récent ;
-- `cargo-horizon-mod`, l'outil de mods d'Horizon, dans le `PATH` (ou son chemin dans `CARGO_HORIZON_MOD`). Voir
-  [le guide d'Horizon pour créer un mod](https://playhorizon.dev/docs/make-a-mod). Pour compiler l'outil depuis la
-  source :
+- `cargo-horizon-mod`, l'outil de mods d'Horizon, dans le `PATH` (ou son chemin dans `CARGO_HORIZON_MOD`). Installez-le
+  en suivant [le guide officiel d'Horizon pour créer un mod](https://playhorizon.dev/docs/make-a-mod).
 
-  ```
-  cargo install --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
-  ```
-
-**Le SDK Horizon** est celui de la version nommée dans `[native]` de `mod/horizon-mod.toml` (`f00125f`, 19 novembre
-2026). `cargo-horizon-mod` le télécharge dans un dossier `.horizon/` à sa première exécution. Si le téléchargement
+**Le SDK Horizon :** le mod est construit avec la révision
+`f00125f61f794aaa3d4e950d301f353b35b6ee3d` du SDK Horizon (19 novembre 2026), nommée dans `[native]` de
+`mod/horizon-mod.toml`. `cargo-horizon-mod` le télécharge dans un dossier `.horizon/` à sa première exécution. Si le téléchargement
 échoue et que vous avez déjà une copie du dossier `.horizon/` de ce SDK, placez-la dans `mod/.horizon` (ignoré par
 git) : les deux scripts la copient dans leur dossier de travail.
 

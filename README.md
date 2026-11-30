@@ -25,7 +25,7 @@ window), then turn the mod on in Options > Mods. The server and the players both
 ### Placing
 
 - The wand places the block in your off hand if it is one it supports, otherwise a copy of the block you are looking at.
-  If you aim at grass, mycelium or podzol and do not have that block, it uses dirt.
+  In survival, if you aim at grass, mycelium or podzol and do not have that block, it uses dirt.
 - Blocks are taken from your main inventory, your hotbar, bundles, shulker boxes, then your off hand. Each block costs
   1 item (2 for a double slab) and 1 durability. Creative mode costs nothing.
 - Supported blocks: simple full blocks (stone, planks, glass, wool and the like), slabs, stairs, logs and pillars, leaves, grass blocks, and vanilla fences, glass panes,
@@ -37,7 +37,8 @@ window), then turn the mod on in Options > Mods. The server and the players both
 ### Breaking
 
 - The wand breaks supported blocks and ores that the vanilla tools of its material can harvest (the Unbreakable Wand
-  counts as netherite). On anything else, a left click mines slowly, like an empty hand.
+  counts as netherite). On anything else, a left click acts like an empty hand: slow mining in survival, the usual
+  instant break in creative mode.
 - A supported block drops itself (2 slabs for a double slab), as with Silk Touch. An ore gives the drops and XP of an
   unenchanted pickaxe of the wand's material. Items go to your inventory; what does not fit lands at your feet. In
   creative mode, breaking gives no drops and costs no durability.
@@ -79,7 +80,7 @@ You start in "No lock". The mode belongs to you, not to the wand, and lasts unti
 | **U** | Undo |
 
 The three keys can be changed in Options > Controls, under "Wands for Horizon". The wand's tooltip shows the current
-mode and the keys.
+mode, and the keys that change mode and undo (not the wheel key).
 
 The default wheel key is also the default key of [Mine for Horizon](https://github.com/hazeb42/mine-for-horizon). With a
 wand in your main hand, Mine for Horizon does nothing, so the key belongs to the wand.
@@ -121,14 +122,18 @@ All five wands use the same shape at the crafting table (the mirrored shape work
 
 ## Known limitations
 
-- **No placement events, no spawn protection check.** Blocks written by the wand do not fire other mods' block placement
-  events. On a dedicated server, spawn protection is not checked for the cells of a layer other than the targeted one.
-  This has no effect in single player or on LAN.
+- **Other mods do not see the wand's changes as normal ones.** Blocks written by the wand do not fire other mods' block
+  placement events. Blocks broken by the wand do not reach their block break events either: the wand cancels the left
+  click and removes the blocks directly from the world. This includes protection mods that rely on those events.
+- **No spawn protection check by the mod.** The mod does no spawn protection check of its own for the layer it places or
+  breaks. Spawn protection only concerns dedicated servers, not single player or LAN.
 - **Fences, panes, bars and walls:** only vanilla ones are placed or broken. Panes and bars from other mods are not
   recognised as neighbours, and walls from other mods only if they are in the `minecraft:walls` tag. If the game cannot
   tell what a neighbour is (for example a chunk that is not loaded), that cell is not placed and costs nothing.
-- **Unsupported blocks:** torches, plants, crops, carpets, snow, buttons, levers, rails, redstone parts, trapdoors, fence
-  gates, blocks with a block entity and blocks taking up several cells.
+- **Unsupported blocks:** torches, plants, crops, carpets, snow layers (snow blocks are supported), buttons, levers,
+  rails, redstone wire, repeaters, comparators, redstone lamps and pistons (blocks of redstone are supported),
+  trapdoors, fence gates, blocks with a block entity and blocks taking up several cells. Redstone ore cannot be placed
+  by the wand, but it can be broken like other ores.
 - **The preview can differ from the result** near item frames and paintings, and at the world border. The server decides.
   Just after you take a new full block in your off hand, the text shows only the mode for a tick or two, with no
   outline; a right click during that time is decided by the server.
@@ -142,14 +147,11 @@ You need:
 
 - Rust 1.99.1 with the `rust-src` component (used by the WebAssembly build);
 - Python 3.11 or later;
-- `cargo-horizon-mod`, Horizon's mod tool, in your `PATH` (or its path in `CARGO_HORIZON_MOD`). See
-  [Horizon's guide to making mods](https://playhorizon.dev/docs/make-a-mod). To build the tool from source:
+- `cargo-horizon-mod`, Horizon's mod tool, in your `PATH` (or its path in `CARGO_HORIZON_MOD`). Install it by following
+  [Horizon's official modding guide](https://playhorizon.dev/docs/make-a-mod).
 
-  ```
-  cargo install --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
-  ```
-
-**The Horizon SDK** is the one of the build named in `[native]` of `mod/horizon-mod.toml` (`f00125f`, 19 November 2026).
+**The Horizon SDK:** the mod is built against Horizon SDK revision
+`f00125f61f794aaa3d4e950d301f353b35b6ee3d` (19 November 2026), named in `[native]` of `mod/horizon-mod.toml`.
 `cargo-horizon-mod` fetches it into a `.horizon/` folder the first time it runs. If the download fails and you already
 have a copy of that SDK's `.horizon/` folder, put it in `mod/.horizon` (ignored by git): both scripts copy it into
 their working folder.
