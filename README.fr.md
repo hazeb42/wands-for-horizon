@@ -22,6 +22,7 @@ anglais, selon la langue du jeu ; les autres langues affichent l'anglais.
 
 **Installer :** mettez `wands_for_horizon.hmod` dans le dossier `horizon-mods/` de votre instance (ou glissez-le sur la
 fenêtre du launcher), puis activez le mod dans Options > Mods. Il le faut sur le serveur et chez les joueurs.
+Testé avec Horizon `nightly-2026-11-22-f1bb66f`.
 
 ### Poser
 
