@@ -1,0 +1,5 @@
+name = "Wands for Horizon"
+summary = "Five wands that place or break a whole layer of blocks at once, with a preview, seven lock modes and undo."
+description = "Right click a face to extend the whole surface by one layer, left click to remove that layer. Five wands from stone to unbreakable, white and red outlines that show what will happen, seven lock modes, and an undo key. Blocks come from your inventory, bundles and shulker boxes. English and French."
+authors = ["hazeb42"]
+license = "MIT"
