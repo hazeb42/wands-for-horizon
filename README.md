@@ -142,6 +142,14 @@ All five wands use the same shape at the crafting table (the mirrored shape work
 - **Worlds that used an earlier build of this mod under the id `builderswand`** show "missing mods" when you open them,
   and the old `builderswand` items disappear. They are not converted.
 
+## Verify your download
+
+Releases are signed with [minisign](https://jedisct1.github.io/minisign/). With the `.hmod` and its `.minisig` file in the same folder:
+
+```
+minisign -Vm wands_for_horizon.hmod -P RWTudkCfz2gZmKGAbpXjbpYoVR/kjOHX8iWDoIXD+nQJVbgt1+VYhQl/
+```
+
 ## Build and test
 
 You need:

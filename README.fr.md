@@ -147,6 +147,14 @@ Les cinq baguettes ont la même forme à l'établi (le miroir marche aussi) :
 - **Les mondes qui ont utilisé une version antérieure de ce mod sous l'id `builderswand`** affichent « missing mods »
   (mods manquants) à l'ouverture, et les anciens objets `builderswand` disparaissent. Ils ne sont pas convertis.
 
+## Vérifier le fichier téléchargé
+
+Les versions publiées sont signées avec [minisign](https://jedisct1.github.io/minisign/). Avec le `.hmod` et son fichier `.minisig` dans le même dossier :
+
+```
+minisign -Vm wands_for_horizon.hmod -P RWTudkCfz2gZmKGAbpXjbpYoVR/kjOHX8iWDoIXD+nQJVbgt1+VYhQl/
+```
+
 ## Construire et tester
 
 Il faut :
