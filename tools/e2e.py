@@ -1985,6 +1985,65 @@ def mine_inert_with_wand():
     no_panic()
 
 
+# --- Textures ----------------------------------------------------------------------------------
+
+
+def magenta_pixels(name: str) -> int:
+    """Les pixels magenta de la capture `name` : la couleur de la texture manquante (un damier noir et magenta), même
+    assombrie par l'éclairage. Rien dans l'arène ni dans les baguettes n'a cette couleur."""
+    from PIL import Image
+
+    with Image.open(SHOTS / f"{name}.png") as image:
+        data = image.convert("RGB").tobytes()
+    return sum(
+        1 for r, g, b in zip(data[0::3], data[1::3], data[2::3]) if r > 90 and b > 90 and g < r // 5 and abs(r - b) < r // 6
+    )
+
+
+@scenario
+def textures_in_game():
+    """Chaque baguette en main (tex_hand_*, à la première personne) et au sol (tex_ground_*_0 à 2), en captures que
+    Claude lit, et les cinq ensemble dans la barre d'objets (tex_hotbar). Aucune capture ne montre la texture manquante.
+    Un objet au sol tourne : trois captures à 21 ticks d'écart, pour qu'il ne soit pas vu par la tranche sur toutes. La
+    discussion et le tutoriel sont cachés le temps des captures."""
+    shots = []
+
+    def take(name: str) -> None:
+        shot(name)
+        shots.append(name)
+
+    ctl("options-set", "tutorialStep", "none")
+    ctl("options-set", "chatVisibility", 2)
+    try:
+        for tier in WANDS:
+            item = f"wands_for_horizon:{tier}_wand"
+            reset_arena("creative")
+            hold(item)
+            ctl("look", 0, 10)
+            ctl("wait", 50)  # l'objet remonte dans la main, son nom s'efface
+            take(f"tex_hand_{tier}")
+            ctl("command", "clear")
+            ctl("command", f'summon item 20.5 201.1 11.9 {{Item:{{id:"{item}",count:1}},PickupDelay:32767,Motion:[0.0,0.0,0.0]}}')
+            ctl("wait", 10)
+            ctl("look", 0, 42)
+            found = ground_items()
+            check([entity["item"] for entity in found] == [item], f"{tier} : au sol, attendu la baguette seule : {found}")
+            for turn in range(3):
+                take(f"tex_ground_{tier}_{turn}")
+                ctl("wait", 17)  # 21 ticks avec ceux de shot
+        reset_arena("creative")
+        for slot, tier in enumerate(WANDS):
+            ctl("command", f"item replace entity @s hotbar.{slot} with wands_for_horizon:{tier}_wand")
+        ctl("select", 9)
+        ctl("wait", 40)
+        take("tex_hotbar")
+    finally:
+        ctl("options-set", "chatVisibility", 0)
+    missing = {name: n for name in shots if (n := magenta_pixels(name))}
+    check(not missing, f"texture manquante (pixels magenta) : {missing}")
+    no_panic()
+
+
 def main() -> int:
     names = sys.argv[1:] or list(SCENARIOS)
     failed = 0
