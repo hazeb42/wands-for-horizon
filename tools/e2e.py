@@ -146,6 +146,22 @@ def say(command: str) -> str:
     return reply
 
 
+def set_random_tick_speed(speed: int) -> int:
+    """Règle la vitesse des ticks aléatoires et rend celle d'avant. Coupe ensuite le retour des commandes, comme le laisse
+    `reset_arena`."""
+    ctl("command", "gamerule send_command_feedback true")
+    try:
+        before = say("gamerule random_tick_speed")
+        found = re.search(r"random_tick_speed is currently set to:? (\d+)", before)
+        check(found, f"vitesse des ticks aléatoires illisible : {before!r}")
+        after = say(f"gamerule random_tick_speed {speed}")
+        check(re.search(rf"random_tick_speed is now set to:? {speed}\b|random_tick_speed is already set to:? {speed}\b", after),
+              f"vitesse des ticks aléatoires non réglée : {after!r}")
+    finally:
+        ctl("command", "gamerule send_command_feedback false")
+    return int(found.group(1))
+
+
 def stacks() -> list[dict]:
     """Les piles de l'inventaire, barre d'objets d'abord, sans les cases vides."""
     inventory = ctl_json("inventory")
@@ -1585,14 +1601,21 @@ FENCE_NEIGHBOURS = [
 def place_fence_neighbours():
     """Une barrière en chêne et un muret posés entre un support de pierre et l'un de ces voisins : mêmes états qu'à la
     main pour chacun (coffre, trémie, chaudron, terre labourée, sable des âmes, neige, trappe, porte, dalles, shulker,
-    citrouille, pastèque, barrière invisible, verre, piston, cloche, pupitre)."""
+    citrouille, pastèque, barrière invisible, verre, piston, cloche, pupitre).
+
+    Sans ticks aléatoires, remis ensuite comme avant : une terre labourée sèche redeviendrait de la terre sur l'un d'eux,
+    parfois dans une seule des deux scènes, entre la pose et la lecture."""
     reset_arena("creative")
-    for slot, item in enumerate(FENCE_HOTBAR):
-        ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
-    ctl("wait", 2)
-    for block in ("oak_fence", "stone_brick_wall"):
-        for neighbour in FENCE_NEIGHBOURS:
-            fence_layer_case(block, 1, 1, "stone", neighbour, "air", [], {})
+    speed = set_random_tick_speed(0)
+    try:
+        for slot, item in enumerate(FENCE_HOTBAR):
+            ctl("command", f"item replace entity @s hotbar.{slot} with {item}")
+        ctl("wait", 2)
+        for block in ("oak_fence", "stone_brick_wall"):
+            for neighbour in FENCE_NEIGHBOURS:
+                fence_layer_case(block, 1, 1, "stone", neighbour, "air", [], {})
+    finally:
+        set_random_tick_speed(speed)
     no_panic()
 
 
