@@ -248,11 +248,19 @@ fn mode_cycle() {
 }
 
 #[test]
-fn mode_names_fr() {
-    let names: Vec<&str> = (0..7).map(|c| Mode::from_u8(c).unwrap().name_fr()).collect();
+fn mode_name_keys() {
+    let keys: Vec<&str> = (0..7).map(|c| Mode::from_u8(c).unwrap().name_key()).collect();
     assert_eq!(
-        names,
-        ["Nord-Sud", "Nord-Sud + vertical", "Est-Ouest", "Est-Ouest + vertical", "Horizontal", "Vertical", "Sans verrou"]
+        keys,
+        [
+            "wands_for_horizon.mode.north_south",
+            "wands_for_horizon.mode.north_south_vertical",
+            "wands_for_horizon.mode.east_west",
+            "wands_for_horizon.mode.east_west_vertical",
+            "wands_for_horizon.mode.horizontal",
+            "wands_for_horizon.mode.vertical",
+            "wands_for_horizon.mode.no_lock",
+        ]
     );
 }
 

@@ -26,11 +26,11 @@ mod net;
 mod server;
 mod view;
 
-use engine::Face;
+use engine::{Face, Msg, MsgArg};
 use mod_api::{self, ClientHost, ClientLevelUnloadEvent, ClientTickPostEvent, Flow, Hand, Hooks, HostSide};
 use mod_api::{InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, InteractionResult, ItemPart};
 use mod_api::{LeftClickBlockEvent, MouseScrollingEvent, PlayerLoggedOutEvent, Registrar, RegistrationContext};
-use mod_api::{RenderGuiPostEvent, RenderLevelStage, RenderLevelStageEvent, ServerHost, TooltipEvent, UseOnEvent};
+use mod_api::{RenderGuiPostEvent, RenderLevelStage, RenderLevelStageEvent, ServerHost, Text, TooltipEvent, UseOnEvent};
 
 /// Les cinq baguettes (§4).
 const WANDS: [&str; 5] = [
@@ -40,6 +40,21 @@ const WANDS: [&str; 5] = [
     "wands_for_horizon:netherite_wand",
     "wands_for_horizon:unbreakable_wand",
 ];
+
+/// Le texte du jeu d'un message du moteur : une clé de langue et ses arguments, que le jeu traduit dans la langue de
+/// celui qui lit (le joueur qui voit la barre d'action ou l'infobulle, pas celui qui a lancé le coup).
+fn text_of(msg: &Msg) -> Text {
+    let args = msg
+        .args
+        .iter()
+        .map(|arg| match arg {
+            MsgArg::Text(text) => Text::literal(text.as_str()),
+            MsgArg::Key(key) => Text::translate(key.as_str(), Vec::new()),
+            MsgArg::Count(count) => Text::literal(count.to_string()),
+        })
+        .collect();
+    Text::translate(msg.key, args)
+}
 
 #[derive(Default)]
 struct WandsForHorizon;

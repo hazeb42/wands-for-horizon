@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Scénarios en jeu de Wands for Horizon : python3 tools/e2e.py [noms...]. Le jeu de test doit tourner
-(E2E_HOME=$PWD/target/e2e tools/test_instance.sh play). Chaque scénario réussi écrit « nom ok »."""
+(E2E_HOME=$PWD/target/e2e tools/test_instance.sh play). Chaque scénario réussi écrit « nom ok ».
+
+Le jeu de test est en `en_us` (`lang:en_us` dans son options.txt) : les textes que les scénarios lisent sont les anglais. Les
+scénarios `language_*` changent la langue du jeu (`options-set lang`) et la remettent en `en_us` avant de finir."""
 import json
 import os
 import pathlib
@@ -504,7 +507,7 @@ def place_player_cells_excluded():
 
 @scenario
 def place_worn():
-    """Une baguette en fer à 1 de durabilité ne pose rien et affiche « Baguette usée »."""
+    """Une baguette en fer à 1 de durabilité ne pose rien et affiche « Wand worn out »."""
     reset_arena("survival")
     hold("wands_for_horizon:iron_wand[damage=249]")
     check(held().get("durability_left") == 1, f"durabilité de départ : {held()}")
@@ -515,7 +518,7 @@ def place_worn():
     wand_click(20, 201, 14, "up")
     check(count(10, 202, 5, 30, 210, 25) == {}, f"posé : {count(10, 202, 5, 30, 210, 25)}")
     actionbar = ctl_json("messages", 1)["actionbar"]
-    check(actionbar == "Baguette usée", f"barre d'action : {actionbar!r}")
+    check(actionbar == "Wand worn out", f"barre d'action : {actionbar!r}")
     check(item_count("minecraft:stone") == 64, f"pierres restantes : {item_count('minecraft:stone')}")
     check(held().get("durability_left") == 1, f"durabilité : {held()}")
     no_panic()
@@ -613,7 +616,7 @@ def place_offhand_full_block():
     - Le clic droit du client n'est pas `Pass` : il ne tente pas en plus la pose à la main du bloc de la main gauche, et on
       n'entend qu'un son de pose, celui de la baguette.
     - L'aperçu : preview_offhand (pierre en main gauche) et preview_offhand_control (le même sol, 64 pierres taillées
-      dans l'inventaire, rien en main gauche) doivent montrer le même texte, « Sans verrou · pose 25 · casse 25 », et les
+      dans l'inventaire, rien en main gauche) doivent montrer le même texte, « No lock · place 25 · break 25 », et les
       mêmes contours : leurs pixels blancs purs (le texte, les contours blancs) sont les mêmes. Les captures se lisent
       aussi à la main."""
     reset_arena("survival")
@@ -870,7 +873,7 @@ def undo_place():
     wand_click(20, 201, 14, "up")
     check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
     message = undo()
-    check(message == "Annulé : 25 blocs", f"barre d'action : {message!r}")
+    check(message == "Undone: 25 blocks", f"barre d'action : {message!r}")
     check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
     check(item_count("minecraft:stone") == 64, f"pierres : {item_count('minecraft:stone')} au lieu de 64")
     check(held().get("durability_left") == 225, f"l'usure a été rendue : {held()}")
@@ -895,7 +898,7 @@ def undo_no_dupe():
     ctl("wait", 10)  # le butin rejoint le joueur
     check(count(18, 202, 12, 22, 202, 16) == {"stone": 24}, f"après la casse à la main : {count(18, 202, 12, 22, 202, 16)}")
     message = undo()
-    check(message == "Annulé : 24 blocs sur 25", f"barre d'action : {message!r}")
+    check(message == "Undone: 24 of 25 blocks", f"barre d'action : {message!r}")
     check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
     check(all_stone() == 63, f"pierre du joueur : {all_stone()} au lieu de 63")
     no_panic()
@@ -913,7 +916,7 @@ def undo_break():
     check(count(18, 201, 12, 22, 201, 16) == {"stone": 16}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
     check(item_count("minecraft:stone") == 19, f"pierres après la casse : {item_count('minecraft:stone')}")
     message = undo()
-    check(message == "Annulé : 9 blocs", f"barre d'action : {message!r}")
+    check(message == "Undone: 9 blocks", f"barre d'action : {message!r}")
     check(count(10, 201, 5, 30, 210, 25) == {"stone": 25}, f"après U : {count(10, 201, 5, 30, 210, 25)}")
     check(item_count("minecraft:stone") == 10, f"pierres : {item_count('minecraft:stone')} au lieu de 10")
     check(held().get("durability_left") == 122, f"l'usure a été rendue : {held()}")
@@ -932,7 +935,7 @@ def undo_break_short():
     ctl("command", "clear @s minecraft:stone 5")
     ctl("wait", 2)
     message = undo()
-    check(message == "Annulé : 4 blocs sur 9", f"barre d'action : {message!r}")
+    check(message == "Undone: 4 of 9 blocks", f"barre d'action : {message!r}")
     check(count(18, 201, 12, 22, 201, 16) == {"stone": 20}, f"après U : {count(18, 201, 12, 22, 201, 16)}")
     check(item_count("minecraft:stone") == 0, f"pierres : {item_count('minecraft:stone')} au lieu de 0")
     check(ground_items() == [], f"objets au sol : {ground_items()}")
@@ -943,7 +946,7 @@ def undo_break_short():
 def undo_ore_not_restored():
     """Les minerais ne sont jamais remis (§3, §9). Une couche ne contient qu'un type de bloc : 2 pierres et 1 minerai
     de diamant se cassent en deux coups, baguette en diamant. Le premier U, sur le minerai, ne remet rien et ne
-    reprend pas le diamant (« Annulé : 0 blocs sur 1 ») ; le second remet les 2 pierres."""
+    reprend pas le diamant (« Undone: 0 of 1 blocks ») ; le second remet les 2 pierres."""
     reset_arena("survival")
     hold("wands_for_horizon:diamond_wand")
     ctl("fill", 18, 201, 14, 19, 201, 14, "stone")
@@ -955,11 +958,11 @@ def undo_ore_not_restored():
     check(item_count("minecraft:stone") == 2, f"pierres : {item_count('minecraft:stone')}")
     check(item_count("minecraft:diamond") == 1, f"diamants : {item_count('minecraft:diamond')}")
     message = undo()
-    check(message == "Annulé : 0 blocs sur 1", f"barre d'action après le premier U : {message!r}")
+    check(message == "Undone: 0 of 1 blocks", f"barre d'action après le premier U : {message!r}")
     check(count(10, 201, 5, 30, 210, 25) == {}, f"remis après le premier U : {count(10, 201, 5, 30, 210, 25)}")
     check(item_count("minecraft:diamond") == 1, f"diamant repris : {item_count('minecraft:diamond')}")
     message = undo()
-    check(message == "Annulé : 2 blocs", f"barre d'action après le second U : {message!r}")
+    check(message == "Undone: 2 blocks", f"barre d'action après le second U : {message!r}")
     check(count(10, 201, 5, 30, 210, 25) == {"stone": 2}, f"remis après le second U : {count(10, 201, 5, 30, 210, 25)}")
     check(item_count("minecraft:stone") == 0, f"pierres : {item_count('minecraft:stone')} au lieu de 0")
     check(item_count("minecraft:diamond") == 1, f"diamants : {item_count('minecraft:diamond')}")
@@ -981,7 +984,7 @@ def undo_water():
     front = count(18, 201, 12, 22, 202, 12)
     check(front == {"stone": 9, "glass": 1}, f"devant le mur : {front}")
     message = undo()
-    check(message == "Annulé : 9 blocs", f"barre d'action : {message!r}")
+    check(message == "Undone: 9 blocks", f"barre d'action : {message!r}")
     water = ctl_json("block", 18, 201, 12)["state"]
     check(water.startswith("minecraft:water") and "level=0" in water, f"la source n'est pas revenue : {water}")
     front = count(18, 201, 12, 22, 202, 12)
@@ -994,7 +997,7 @@ def undo_water():
 def undo_ten():
     """11 poses d'un bloc, baguette en pierre, sur la face ouest d'une ligne qui grandit vers l'ouest (le joueur suit
     pour viser la nouvelle face), puis 11 appuis sur U : les 10 dernières poses sont annulées, une par appui, et le
-    11e dit « Rien à annuler ». La première pose reste (§9)."""
+    11e dit « Nothing to undo ». La première pose reste (§9)."""
     reset_arena("survival")
     hold("wands_for_horizon:stone_wand")
     give("minecraft:stone", 64)
@@ -1007,9 +1010,9 @@ def undo_ten():
     check(item_count("minecraft:stone") == 53, f"pierres après les poses : {item_count('minecraft:stone')}")
     for i in range(10):
         message = undo()
-        check(message == "Annulé : 1 blocs", f"barre d'action au U n° {i + 1} : {message!r}")
+        check(message == "Undone: 1 blocks", f"barre d'action au U n° {i + 1} : {message!r}")
     message = undo()
-    check(message == "Rien à annuler", f"barre d'action au 11e U : {message!r}")
+    check(message == "Nothing to undo", f"barre d'action au 11e U : {message!r}")
     line = count(15, 202, 13, 35, 202, 13)
     check(line == {"stone": 2}, f"ligne après les U : {line}")
     check(ctl_json("block", 30, 202, 13)["state"] == "minecraft:stone", "la première pose a été annulée")
@@ -1019,8 +1022,8 @@ def undo_ten():
 
 @scenario
 def undo_relog_and_dimension():
-    """Point de vigilance 5. Une pose, puis le monde quitté et rouvert : U dit « Rien à annuler », sans rien rendre ni
-    retirer. Une autre pose, puis le Nether : U dit « Rien à annuler » ; de retour dans l'Overworld, U l'annule."""
+    """Point de vigilance 5. Une pose, puis le monde quitté et rouvert : U dit « Nothing to undo », sans rien rendre ni
+    retirer. Une autre pose, puis le Nether : U dit « Nothing to undo » ; de retour dans l'Overworld, U l'annule."""
     reset_arena("survival")
     hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 64)
@@ -1032,7 +1035,7 @@ def undo_relog_and_dimension():
     ctl("wait-ready")
     ctl("wait", 20)
     message = undo()
-    check(message == "Rien à annuler", f"après la reconnexion : {message!r}")
+    check(message == "Nothing to undo", f"après la reconnexion : {message!r}")
     check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"après la reconnexion : {count(18, 202, 12, 22, 202, 16)}")
     check(item_count("minecraft:stone") == 39, f"pierres après la reconnexion : {item_count('minecraft:stone')}")
 
@@ -1055,14 +1058,14 @@ def undo_relog_and_dimension():
     dimension = ctl_json("state")["dimension"]
     check(dimension == "minecraft:the_nether", f"le joueur n'est pas dans le Nether : {dimension}")
     message = undo()
-    check(message == "Rien à annuler", f"dans le Nether : {message!r}")
+    check(message == "Nothing to undo", f"dans le Nether : {message!r}")
     check(item_count("minecraft:stone") == 39, f"pierres dans le Nether : {item_count('minecraft:stone')}")
     ctl("command", "execute in minecraft:overworld run tp @s 20.5 201 10.5")
     ctl("wait-ready")
     ctl("wait", 5)
     check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"retour du Nether : {count(18, 202, 12, 22, 202, 16)}")
     message = undo()
-    check(message == "Annulé : 25 blocs", f"de retour dans l'Overworld : {message!r}")
+    check(message == "Undone: 25 blocks", f"de retour dans l'Overworld : {message!r}")
     check(item_count("minecraft:stone") == 64, f"pierres de retour : {item_count('minecraft:stone')}")
     no_panic()
 
@@ -1083,7 +1086,7 @@ def undo_stairs_shape():
     after = ctl_json("block", 18, 201, 12)["state"]
     check("shape=straight" in before and "shape=inner" in after, f"la forme n'a pas changé : {before} → {after}")
     message = undo()
-    check(message == "Annulé : 25 blocs", f"barre d'action : {message!r}")
+    check(message == "Undone: 25 blocks", f"barre d'action : {message!r}")
     check(count(18, 201, 12, 22, 205, 12) == {}, f"après U : {count(18, 201, 12, 22, 205, 12)}")
     check(ctl_json("block", 18, 201, 11)["state"].startswith("minecraft:oak_stairs"), "l'escalier posé à la main est parti")
     check(item_count("minecraft:oak_stairs") == 64, f"escaliers : {item_count('minecraft:oak_stairs')} au lieu de 64")
@@ -1100,13 +1103,13 @@ def undo_creative():
     wand_click(20, 201, 14, "up")
     check(count(18, 202, 12, 22, 202, 16) == {"stone": 25}, f"couche posée : {count(18, 202, 12, 22, 202, 16)}")
     message = undo()
-    check(message == "Annulé : 25 blocs", f"barre d'action après la pose : {message!r}")
+    check(message == "Undone: 25 blocks", f"barre d'action après la pose : {message!r}")
     check(count(10, 202, 5, 30, 210, 25) == {}, f"après U : {count(10, 202, 5, 30, 210, 25)}")
     check(item_count("minecraft:stone") == 64, f"pierres après la pose : {item_count('minecraft:stone')} au lieu de 64")
     wand_attack(20, 201, 14, "up")
     check(count(18, 201, 12, 22, 201, 16) == {}, f"sol après la casse : {count(18, 201, 12, 22, 201, 16)}")
     message = undo()
-    check(message == "Annulé : 25 blocs", f"barre d'action après la casse : {message!r}")
+    check(message == "Undone: 25 blocks", f"barre d'action après la casse : {message!r}")
     check(count(18, 201, 12, 22, 201, 16) == {"stone": 25}, f"sol après U : {count(18, 201, 12, 22, 201, 16)}")
     check(item_count("minecraft:stone") == 64, f"pierres après la casse : {item_count('minecraft:stone')} au lieu de 64")
     no_panic()
@@ -1349,14 +1352,14 @@ def white_pixels(name: str) -> set:
 @scenario
 def preview_screens():
     """Les textes et les contours de §10, en captures (le texte ne se lit pas autrement) :
-    - preview_counts : sol 5×5, 10 pierres, baguette en fer → « Sans verrou · pose 10 · casse 25 », 10 cases blanches
+    - preview_counts : sol 5×5, 10 pierres, baguette en fer → « No lock · place 10 · break 25 », 10 cases blanches
       au-dessus du sol, le sol en rouge ;
-    - preview_missing : sans pierre → « Sans verrou · pose 0 (pas de stone) » (le nom du jeu de test, en anglais) ;
-    - preview_sky : le ciel visé → « Sans verrou » ;
-    - preview_face : Horizontal sur le sol → « Horizontal · rien sur cette face » ;
+    - preview_missing : sans pierre → « No lock · place 0 (no stone) » ;
+    - preview_sky : le ciel visé → « No lock » ;
+    - preview_face : Horizontal sur le sol → « Horizontal · nothing on this face » ;
     - preview_mode_m : un appui sur M de plus → « Vertical · … » ;
-    - preview_wall : Est-Ouest + vertical sur un mur face nord → « Est-Ouest + vertical · pose 25 · casse 25 » ;
-    - preview_worn : à 1 de durabilité → « Baguette usée »."""
+    - preview_wall : Est-Ouest + vertical sur un mur face nord → « East-West + vertical · place 25 · break 25 » ;
+    - preview_worn : à 1 de durabilité → « Wand worn out »."""
     reset_arena("survival")
     hold("wands_for_horizon:iron_wand")
     give("minecraft:stone", 10)
@@ -1657,7 +1660,7 @@ def place_fence_survival():
     end = ctl_json("block", 22, 201, 12)["state"]
     check("east=true" in end, f"le bout n'a pas changé de connexion : {end}")
     message = undo()
-    check(message == "Annulé : 5 blocs", f"barre d'action : {message!r}")
+    check(message == "Undone: 5 blocks", f"barre d'action : {message!r}")
     check(count(18, 201, 12, 22, 201, 12) == {}, f"après U : {count(18, 201, 12, 22, 201, 12)}")
     check(ctl_json("block", 23, 201, 12)["state"].startswith("minecraft:oak_fence"), "la barrière posée à la main est partie")
     check(item_count("minecraft:oak_fence") == 20, f"barrières : {item_count('minecraft:oak_fence')} au lieu de 20")
@@ -1696,7 +1699,7 @@ def break_fence_undo():
             check(not different, f"{label} : après la casse, la baguette laisse d'autres états : {different}")
             # U remet la rangée ; à la main, on la repose de gauche à droite.
             message = undo()
-            check(message == "Annulé : 5 blocs", f"{label} : barre d'action {message!r}")
+            check(message == "Undone: 5 blocks", f"{label} : barre d'action {message!r}")
             x0 = FENCE_X["hand"]
             ctl("tp", x0 + ROW / 2, 201, FENCE_Z - 3 + 0.5)
             ctl("wait", 3)
@@ -1778,6 +1781,130 @@ def place_fence_patch():
 # Les deux mods se partagent `²` (touche `wheel` de Wands for Horizon, touche de Mine for Horizon, même défaut). Ces scénarios
 # demandent le jeu de test avec Mine for Horizon : `E2E_MINE=<mine_for_horizon.hmod> tools/test_instance.sh play`. Mine for Horizon ne
 # fait rien avec une baguette en main principale ; avec tout autre objet, il agit comme seul.
+
+
+# --- Deux langues, et l'anglais pour les autres (spec §5.3) -----------------------------------
+# Le jeu change de langue en cours de partie (`options-set lang`, comme l'écran Langue) : la barre d'action, le nom des
+# objets, le texte sous le viseur et l'infobulle sont ceux de la langue du joueur qui lit. Une langue sans fichier dans le
+# mod (de_de) montre l'anglais, jamais une clé brute.
+
+LANGUAGES = {  # langue : (« rien à annuler », nom de chaque baguette)
+    "fr_fr": (
+        "Rien à annuler",
+        {
+            "stone": "Baguette en pierre",
+            "iron": "Baguette en fer",
+            "diamond": "Baguette en diamant",
+            "netherite": "Baguette en netherite",
+            "unbreakable": "Baguette incassable",
+        },
+    ),
+    "en_us": ("Nothing to undo", NAMES),
+}
+# La case 1 de la barre d'objets, en pixels du jeu (échelle 3) dans l'écran d'inventaire de la fenêtre de test, 1280×720 :
+# le curseur y fait paraître l'infobulle de la baguette.
+HOTBAR_SLOT_1 = (141, 187)
+
+
+def set_language(code: str) -> None:
+    """Change la langue du jeu comme l'écran Langue : `options-set` l'applique tout de suite et l'écrit dans options.txt."""
+    ctl("options-set", "lang", code)
+    ctl("wait", 40)  # les ressources se rechargent
+    chosen = ctl_json("options-get", "lang")["options"]["lang"]["value"]
+    check(chosen == code, f"la langue du jeu est {chosen}, pas {code}")
+
+
+def drain_history() -> None:
+    """Appuie sur U jusqu'à ce que l'historique d'annulation du joueur soit vide (10 coups au plus) : les scénarios d'avant
+    ont pu y laisser des coups. Un message qui n'annule rien (« Nothing to undo ») le dit ; « - » est la barre remise à zéro,
+    U n'a pas été lue."""
+    for _ in range(12):
+        message = undo()
+        if message != "-" and not message.startswith("Undone"):
+            return
+    raise AssertionError("l'historique d'annulation ne se vide pas")
+
+
+def hover_wand(name: str) -> None:
+    """Capture l'infobulle de la baguette de la case 1 : l'inventaire ouvert, le curseur dessus."""
+    ctl("open-inventory")
+    try:
+        ctl("scroll-at", *HOTBAR_SLOT_1, 0)
+        shot(name)
+    finally:
+        ctl("close")
+    ctl("wait", 2)
+
+
+def language_screens(prefix: str) -> None:
+    """Les captures d'une langue, que Claude lit : le texte sous le viseur (nombres, pierre manquante, baguette usée) et
+    l'infobulle. Sol 5×5 de pierre, baguette en fer, 10 pierres : « No lock · place 10 · break 25 » en anglais."""
+    reset_arena("survival")
+    hold("wands_for_horizon:iron_wand")
+    give("minecraft:stone", 10)
+    floor_5x5()
+    # Debout sur un bloc derrière le sol, pour le voir d'en haut, à portée.
+    ctl("setblock", 20, 202, 11, "stone")
+    ctl("tp", 20.5, 203, 11.5)
+    ctl("wait", 3)
+    ctl("look-at", "block", 20, 201, 14, "up")
+    # La discussion se tait avant la première capture : elle cache le texte sous le viseur. Les commandes d'après ne disent
+    # rien (`reset_arena` coupe leur retour).
+    shot_clean(f"{prefix}_hud_counts")
+    ctl("command", "clear @s minecraft:stone")
+    shot(f"{prefix}_hud_missing")
+    hold("wands_for_horizon:iron_wand[damage=249]")
+    ctl("look-at", "block", 20, 201, 14, "up")
+    shot(f"{prefix}_hud_worn")
+    hold("wands_for_horizon:iron_wand")
+    hover_wand(f"{prefix}_tooltip")
+
+
+@scenario
+def language_fr_en():
+    """En `fr_fr`, U sans rien à annuler affiche « Rien à annuler » et les cinq objets s'appellent « Baguette en pierre »,
+    « Baguette en fer »… ; en `en_us`, « Nothing to undo » et « Stone Wand »… Le texte sous le viseur et l'infobulle de
+    chaque langue sont en capture (fr_hud_*, fr_tooltip, en_hud_*, en_tooltip) : les mots français sont ceux d'avant."""
+    reset_arena("survival")
+    drain_history()
+    try:
+        for code, prefix in (("fr_fr", "fr"), ("en_us", "en")):
+            nothing, names = LANGUAGES[code]
+            set_language(code)
+            reset_arena("survival")
+            message = undo()
+            check(message == nothing, f"{code} : barre d'action {message!r} au lieu de {nothing!r}")
+            ctl("command", "gamerule send_command_feedback true")
+            for tier, name in names.items():
+                ctl("command", "clear")
+                reply = say(f"give @s wands_for_horizon:{tier}_wand")
+                check(f"[{name}]" in reply, f"{code} : la baguette {tier} devrait s'appeler « {name} » : {reply}")
+            language_screens(prefix)
+    finally:
+        set_language("en_us")
+    no_panic()
+
+
+@scenario
+def language_fallback():
+    """Une langue sans fichier dans le mod (de_de) : le joueur lit l'anglais (« Nothing to undo », « Stone Wand »), jamais
+    une clé brute. Le texte sous le viseur et l'infobulle sont en capture (de_hud_*, de_tooltip)."""
+    reset_arena("survival")
+    drain_history()
+    try:
+        set_language("de_de")
+        reset_arena("survival")
+        message = undo()
+        check(message == "Nothing to undo", f"de_de : barre d'action {message!r}")
+        check("wands_for_horizon" not in message, f"une clé brute dans la barre d'action : {message!r}")
+        ctl("command", "gamerule send_command_feedback true")
+        ctl("command", "clear")
+        reply = say("give @s wands_for_horizon:stone_wand")
+        check("[Stone Wand]" in reply, f"de_de : la baguette devrait s'appeler « Stone Wand » : {reply}")
+        language_screens("de")
+    finally:
+        set_language("en_us")
+    no_panic()
 
 
 def need_mine() -> None:

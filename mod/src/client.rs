@@ -3,7 +3,7 @@
 // baguette fera du bloc visé, pour qu'un appui maintenu ne recommence pas un coup (§8.1). La forme du bloc de la main
 // gauche, que le client ne lit pas, est demandée au serveur.
 
-use crate::engine::{self, Edge, Face, Mode, Pos, Tier, Wheel};
+use crate::engine::{self, Edge, Face, Mode, Msg, Pos, Tier, Wheel};
 use crate::net::ShapeMsg;
 use crate::server::{self, Refusal};
 use crate::{net, view};
@@ -44,6 +44,8 @@ struct Inputs {
     inventory: Vec<ItemStack>,
     offhand: Option<ItemStack>,
     game_mode: Option<GameMode>,
+    /// La langue du jeu : le texte sous le viseur se refait quand le joueur en change.
+    language: Option<String>,
 }
 
 struct Client {
@@ -205,6 +207,7 @@ fn inputs(host: &dyn ClientHost, mode: Mode) -> Option<Inputs> {
         inventory: player.inventory(host).unwrap_or_default(),
         offhand: host.living(player.entity()).and_then(|living| living.hand_item(host, Hand::Off)),
         game_mode: player.game_mode(host),
+        language: host.client_session().client_language(),
     })
 }
 
@@ -234,7 +237,7 @@ fn preview(host: &dyn ClientHost) {
 /// calcul que le serveur (`server::preview`), avec le monde du client.
 fn compute(host: &dyn ClientHost, inputs: &Inputs) -> (Vec<Edge>, Vec<Edge>, Option<String>) {
     let mode = inputs.mode;
-    let text_only = |label: String| (Vec::new(), Vec::new(), Some(label));
+    let text_only = |label: Msg| (Vec::new(), Vec::new(), say(host, &label));
     let Some(player) = host.local_player() else {
         return (Vec::new(), Vec::new(), None);
     };
@@ -259,7 +262,7 @@ fn compute(host: &dyn ClientHost, inputs: &Inputs) -> (Vec<Edge>, Vec<Edge>, Opt
     let broken: &[Pos] = if preview.breaks { &preview.cells } else { &[] };
     // « pas de <bloc> » seulement s'il y a une couche à payer.
     let missing = preview.missing.filter(|_| !preview.cells.is_empty()).map(|key| item_name(host, key));
-    let label = engine::hud_label(mode, Some(placed.len()), Some(broken.len()), missing.as_deref(), false);
+    let label = say(host, &engine::hud_label(mode, Some(placed.len()), Some(broken.len()), missing.as_deref(), false));
     let outline = |cells: &[Pos]| engine::merge_edges(&engine::silhouette(cells));
     let red = outline(broken);
     // Toute la couche posée et cassée : les cases blanches sont les rouges, une case plus loin. Le même contour,
@@ -269,7 +272,19 @@ fn compute(host: &dyn ClientHost, inputs: &Inputs) -> (Vec<Edge>, Vec<Edge>, Opt
     } else {
         outline(&placed)
     };
-    (white, red, Some(label))
+    (white, red, label)
+}
+
+/// Le texte de `msg` dans la langue du jeu, pour le dessiner sous le viseur. `None` si le jeu refuse le composant : rien
+/// ne s'affiche plutôt qu'une clé brute.
+fn say(host: &dyn ClientHost, msg: &Msg) -> Option<String> {
+    match host.text_string(&crate::text_of(msg)) {
+        Ok(text) => Some(text),
+        Err(e) => {
+            diag!("texte {} non traduit : {e:?}", msg.key);
+            None
+        }
+    }
 }
 
 /// Le nom d'un objet dans la langue du jeu, avec une minuscule au début, comme au milieu d'une phrase : « pierre ».
@@ -320,9 +335,9 @@ pub fn outline(draw: &mut dyn WorldDrawContext, camera: [f64; 3]) {
 
 /// L'infobulle d'une baguette (§10) : le mode du joueur, puis la ligne des commandes avec les touches assignées.
 pub fn tooltip(host: &dyn ClientHost, lines: &mut Vec<(Text, u32)>) {
-    lines.push((Text::literal(engine::mode_line(mode())), TOOLTIP_COLOR));
+    lines.push((crate::text_of(&engine::mode_line(mode())), TOOLTIP_COLOR));
     let commands = engine::commands_line(&key_name(host, KEY_MODE), &key_name(host, KEY_UNDO));
-    lines.push((Text::literal(commands), TOOLTIP_COLOR));
+    lines.push((crate::text_of(&commands), TOOLTIP_COLOR));
 }
 
 /// Le nom de la touche assignée à `id` : celle d'Options > Commandes, ou celle par défaut, avec ses touches de
@@ -338,12 +353,22 @@ fn key_name(host: &dyn ClientHost, id: &str) -> String {
     let json = mod_api::serde_json::json!({ "translate": key.as_str(), "fallback": short.as_str() }).to_string();
     let name = host.text_from_json(&json).ok().flatten().and_then(|text| host.text_string(&text).ok()).unwrap_or(short);
     let held = [
-        (modifiers.control(), "Ctrl"),
-        (modifiers.shift(), "Maj"),
-        (modifiers.alt(), "Alt"),
-        (modifiers.super_key(), "Super"),
+        (modifiers.control(), engine::KEY_TOOLTIP_CTRL),
+        (modifiers.shift(), engine::KEY_TOOLTIP_SHIFT),
+        (modifiers.alt(), engine::KEY_TOOLTIP_ALT),
+        (modifiers.super_key(), engine::KEY_TOOLTIP_SUPER),
     ];
-    held.iter().filter(|(on, _)| *on).map(|(_, modifier)| format!("{modifier} + ")).collect::<String>() + &name
+    held.iter().filter(|(on, _)| *on).map(|(_, key)| format!("{} + ", translated(host, key))).collect::<String>() + &name
+}
+
+/// Le texte de la clé de langue `key` dans la langue du jeu. Une clé que la langue ne définit pas s'écrit telle quelle, et
+/// `diag!` le dit : les deux fichiers de langue ont les mêmes clés (test `lang_keys_match`), et le jeu complète une
+/// langue par l'anglais.
+fn translated(host: &dyn ClientHost, key: &str) -> String {
+    host.translate(key).unwrap_or_else(|| {
+        diag!("clé de langue absente : {key}");
+        key.to_string()
+    })
 }
 
 /// Le monde se ferme, ou la dimension change : le serveur d'après ne connaît pas le mode, ni les formes déjà demandées,

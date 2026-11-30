@@ -7,7 +7,7 @@ use crate::net::{self, ModeMsg, ShapeMsg, ShapeQuery, UndoMsg};
 use crate::view::{self, OFFHAND_SLOT, ORIENTATION, Sources, WorldView};
 use mod_api::{BlockHit, BlockKey, BlockState, BlockUpdateFlags, EquipmentSlot, Hand, Host, HostBlockStates};
 use mod_api::{IPayloadContext, Identifier, InteractionResult, ItemKey, ItemStack, LevelRef, PlayerRef, ServerHost};
-use mod_api::{SoundSource, Tag, Text};
+use mod_api::{SoundSource, Tag};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -699,12 +699,12 @@ fn restore(
 
 /// « Baguette usée » dans la barre d'action de `player` (§6.4).
 fn worn(host: &mut dyn ServerHost, player: PlayerRef) {
-    tell(host, player, "Baguette usée");
+    tell(host, player, &engine::worn_message());
 }
 
-/// `line` dans la barre d'action de `player`.
-fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
-    if let Err(e) = player.action_bar(host, Text::literal(line)) {
+/// `msg` dans la barre d'action de `player`, dans la langue de son jeu.
+fn tell(host: &mut dyn ServerHost, player: PlayerRef, msg: &engine::Msg) {
+    if let Err(e) = player.action_bar(host, crate::text_of(msg)) {
         diag!("barre d'action : {e:?}");
     }
 }

@@ -277,17 +277,24 @@ fn plan(done: usize, total: usize) -> UndoPlan {
 
 #[test]
 fn messages() {
-    assert_eq!(undo_message(Some(&plan(27, 27))), "Annulé : 27 blocs");
-    assert_eq!(undo_message(Some(&plan(25, 27))), "Annulé : 25 blocs sur 27");
-    assert_eq!(undo_message(None), "Rien à annuler");
+    let nothing = Msg { key: "wands_for_horizon.undo.nothing", args: vec![] };
+    assert_eq!(undo_message(Some(&plan(27, 27))), Msg { key: "wands_for_horizon.undo.done", args: vec![MsgArg::Count(27)] });
+    assert_eq!(
+        undo_message(Some(&plan(25, 27))),
+        Msg { key: "wands_for_horizon.undo.partial", args: vec![MsgArg::Count(25), MsgArg::Count(27)] }
+    );
+    assert_eq!(undo_message(None), nothing);
     // Un plan vide n'a rien à annuler non plus.
-    assert_eq!(undo_message(Some(&plan(0, 0))), "Rien à annuler");
+    assert_eq!(undo_message(Some(&plan(0, 0))), nothing);
 }
 
 #[test]
 fn messages_when_everything_skipped() {
     // Des cases existaient mais aucune n'a pu être annulée : le message le dit, il ne parle pas de rien.
-    assert_eq!(undo_message(Some(&plan(0, 3))), "Annulé : 0 blocs sur 3");
+    assert_eq!(
+        undo_message(Some(&plan(0, 3))),
+        Msg { key: "wands_for_horizon.undo.partial", args: vec![MsgArg::Count(0), MsgArg::Count(3)] }
+    );
 }
 
 #[test]
@@ -301,5 +308,8 @@ fn message_from_real_plans() {
         ],
     };
     let p = undo_plan(&action, &untouched(), false);
-    assert_eq!(undo_message(Some(&p)), "Annulé : 2 blocs sur 3");
+    assert_eq!(
+        undo_message(Some(&p)),
+        Msg { key: "wands_for_horizon.undo.partial", args: vec![MsgArg::Count(2), MsgArg::Count(3)] }
+    );
 }

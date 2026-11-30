@@ -3,55 +3,95 @@ use engine::*;
 
 // --- Le texte sous le viseur (§10) -----------------------------------------------------------
 
+/// Un message : sa clé de langue et ses arguments.
+fn msg(key: &'static str, args: Vec<MsgArg>) -> Msg {
+    Msg { key, args }
+}
+
+/// Le nom d'un mode, en argument : sa clé de langue, traduite à son tour par le jeu.
+fn mode_arg(mode: Mode) -> MsgArg {
+    MsgArg::Key(mode.name_key().to_string())
+}
+
 #[test]
 fn hud_label_counts() {
-    assert_eq!(hud_label(Mode::NorthSouth, Some(27), Some(27), None, false), "Nord-Sud · pose 27 · casse 27");
-    assert_eq!(hud_label(Mode::NoLock, Some(10), Some(25), None, false), "Sans verrou · pose 10 · casse 25");
+    assert_eq!(
+        hud_label(Mode::NorthSouth, Some(27), Some(27), None, false),
+        msg("wands_for_horizon.hud.counts", vec![mode_arg(Mode::NorthSouth), MsgArg::Count(27), MsgArg::Count(27)])
+    );
+    assert_eq!(
+        hud_label(Mode::NoLock, Some(10), Some(25), None, false),
+        msg("wands_for_horizon.hud.counts", vec![mode_arg(Mode::NoLock), MsgArg::Count(10), MsgArg::Count(25)])
+    );
 }
 
 #[test]
 fn hud_label_missing_items() {
-    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(25), Some("pierre"), false), "Sans verrou · pose 0 (pas de pierre)");
-    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(0), Some("pierre"), false), "Sans verrou · pose 0 (pas de pierre)");
+    let expected =
+        msg("wands_for_horizon.hud.missing", vec![mode_arg(Mode::NoLock), MsgArg::Text("pierre".to_string())]);
+    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(25), Some("pierre"), false), expected);
+    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(0), Some("pierre"), false), expected);
 }
 
 #[test]
 fn hud_label_nothing_on_this_face() {
     // `None` des deux côtés : le mode n'a aucun axe dans le plan visé (Est-Ouest sur un mur face est).
     assert!(axes(Mode::EastWest, Face::East).is_empty());
-    assert_eq!(hud_label(Mode::EastWest, None, None, None, false), "Est-Ouest · rien sur cette face");
-    assert_eq!(hud_label(Mode::Horizontal, None, None, None, false), "Horizontal · rien sur cette face");
+    assert_eq!(
+        hud_label(Mode::EastWest, None, None, None, false),
+        msg("wands_for_horizon.hud.nothing", vec![mode_arg(Mode::EastWest)])
+    );
+    assert_eq!(
+        hud_label(Mode::Horizontal, None, None, None, false),
+        msg("wands_for_horizon.hud.nothing", vec![mode_arg(Mode::Horizontal)])
+    );
 }
 
 #[test]
 fn hud_label_mode_alone() {
-    // Rien de valide n'est visé : aucune case d'un côté ni de l'autre.
-    assert_eq!(hud_label(Mode::Vertical, Some(0), Some(0), None, false), "Vertical");
-    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(0), None, false), "Sans verrou");
+    // Rien de valide n'est visé : aucune case d'un côté ni de l'autre. Le texte est le nom du mode, sans argument.
+    assert_eq!(hud_label(Mode::Vertical, Some(0), Some(0), None, false), msg("wands_for_horizon.mode.vertical", vec![]));
+    assert_eq!(hud_label(Mode::NoLock, Some(0), Some(0), None, false), msg("wands_for_horizon.mode.no_lock", vec![]));
 }
 
 #[test]
 fn hud_label_worn() {
-    assert_eq!(hud_label(Mode::NoLock, Some(25), Some(25), None, true), "Baguette usée");
-    assert_eq!(hud_label(Mode::EastWest, None, None, Some("pierre"), true), "Baguette usée");
+    let worn = msg("wands_for_horizon.worn", vec![]);
+    assert_eq!(hud_label(Mode::NoLock, Some(25), Some(25), None, true), worn);
+    assert_eq!(hud_label(Mode::EastWest, None, None, Some("pierre"), true), worn);
+    assert_eq!(worn_message(), worn);
 }
 
 #[test]
 fn hud_label_one_side_only() {
     // La partie qui vaut 0 ne s'écrit pas : une obsidienne que la baguette en pierre ne casse pas, un minerai
     // qu'elle ne pose pas.
-    assert_eq!(hud_label(Mode::NorthSouth, Some(9), Some(0), None, false), "Nord-Sud · pose 9");
-    assert_eq!(hud_label(Mode::NorthSouth, Some(0), Some(9), None, false), "Nord-Sud · casse 9");
+    assert_eq!(
+        hud_label(Mode::NorthSouth, Some(9), Some(0), None, false),
+        msg("wands_for_horizon.hud.place", vec![mode_arg(Mode::NorthSouth), MsgArg::Count(9)])
+    );
+    assert_eq!(
+        hud_label(Mode::NorthSouth, Some(0), Some(9), None, false),
+        msg("wands_for_horizon.hud.break", vec![mode_arg(Mode::NorthSouth), MsgArg::Count(9)])
+    );
 }
 
 #[test]
 fn hud_label_every_mode_name() {
-    let names: Vec<String> = (0..7)
-        .map(|code| hud_label(Mode::from_u8(code).unwrap(), Some(0), Some(0), None, false))
+    let keys: Vec<&str> = (0..7)
+        .map(|code| hud_label(Mode::from_u8(code).unwrap(), Some(0), Some(0), None, false).key)
         .collect();
     assert_eq!(
-        names,
-        ["Nord-Sud", "Nord-Sud + vertical", "Est-Ouest", "Est-Ouest + vertical", "Horizontal", "Vertical", "Sans verrou"]
+        keys,
+        [
+            "wands_for_horizon.mode.north_south",
+            "wands_for_horizon.mode.north_south_vertical",
+            "wands_for_horizon.mode.east_west",
+            "wands_for_horizon.mode.east_west_vertical",
+            "wands_for_horizon.mode.horizontal",
+            "wands_for_horizon.mode.vertical",
+            "wands_for_horizon.mode.no_lock",
+        ]
     );
 }
 
@@ -59,24 +99,22 @@ fn hud_label_every_mode_name() {
 
 #[test]
 fn tooltip_lines() {
-    assert_eq!(
-        commands_line("M", "U"),
-        "Clic droit : poser · Clic gauche : casser · M : mode · U : annuler"
-    );
+    let text = |s: &str| MsgArg::Text(s.to_string());
+    assert_eq!(commands_line("M", "U"), msg("wands_for_horizon.tooltip.controls", vec![text("M"), text("U")]));
     // Les touches assignées, quelles qu'elles soient.
-    assert_eq!(
-        commands_line("N", "Ctrl + Z"),
-        "Clic droit : poser · Clic gauche : casser · N : mode · Ctrl + Z : annuler"
-    );
+    assert_eq!(commands_line("N", "Ctrl + Z"), msg("wands_for_horizon.tooltip.controls", vec![text("N"), text("Ctrl + Z")]));
     // Les touches par défaut (contrainte globale), nommées d'après leur id quand la langue du jeu n'a pas de nom pour
     // elles : M et U.
     assert_eq!(
         commands_line(&key_short_name("key.keyboard.m"), &key_short_name("key.keyboard.u")),
-        "Clic droit : poser · Clic gauche : casser · M : mode · U : annuler"
+        msg("wands_for_horizon.tooltip.controls", vec![text("M"), text("U")])
     );
     assert_eq!(key_short_name("key.mouse.4"), "4");
-    assert_eq!(mode_line(Mode::NoLock), "Mode : Sans verrou");
-    assert_eq!(mode_line(Mode::EastWestVertical), "Mode : Est-Ouest + vertical");
+    assert_eq!(mode_line(Mode::NoLock), msg("wands_for_horizon.tooltip.mode", vec![mode_arg(Mode::NoLock)]));
+    assert_eq!(
+        mode_line(Mode::EastWestVertical),
+        msg("wands_for_horizon.tooltip.mode", vec![mode_arg(Mode::EastWestVertical)])
+    );
 }
 
 // --- La molette (§5) -------------------------------------------------------------------------

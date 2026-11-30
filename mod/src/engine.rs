@@ -178,16 +178,16 @@ impl Mode {
         Mode::ALL[(usize::from(self.code()) + forward) % len]
     }
 
-    /// Le nom français de §6.3.
-    pub fn name_fr(self) -> &'static str {
+    /// La clé de langue du nom du mode (§6.3) : le jeu la traduit dans la langue du joueur.
+    pub fn name_key(self) -> &'static str {
         match self {
-            Mode::NorthSouth => "Nord-Sud",
-            Mode::NorthSouthVertical => "Nord-Sud + vertical",
-            Mode::EastWest => "Est-Ouest",
-            Mode::EastWestVertical => "Est-Ouest + vertical",
-            Mode::Horizontal => "Horizontal",
-            Mode::Vertical => "Vertical",
-            Mode::NoLock => "Sans verrou",
+            Mode::NorthSouth => "wands_for_horizon.mode.north_south",
+            Mode::NorthSouthVertical => "wands_for_horizon.mode.north_south_vertical",
+            Mode::EastWest => "wands_for_horizon.mode.east_west",
+            Mode::EastWestVertical => "wands_for_horizon.mode.east_west_vertical",
+            Mode::Horizontal => "wands_for_horizon.mode.horizontal",
+            Mode::Vertical => "wands_for_horizon.mode.vertical",
+            Mode::NoLock => "wands_for_horizon.mode.no_lock",
         }
     }
 
@@ -996,14 +996,96 @@ pub fn undo_plan(action: &Action, view: &dyn UndoView, creative: bool) -> UndoPl
     plan
 }
 
+// ---------------------------------------------------------------------------------------------
+// Les textes du joueur : une clé de langue et ses arguments, que le jeu traduit dans la langue de celui qui lit
+// ---------------------------------------------------------------------------------------------
+
+/// Le texte sous le viseur : le nom du mode, puis ce que la baguette ferait.
+pub const KEY_HUD_COUNTS: &str = "wands_for_horizon.hud.counts";
+pub const KEY_HUD_PLACE: &str = "wands_for_horizon.hud.place";
+pub const KEY_HUD_BREAK: &str = "wands_for_horizon.hud.break";
+pub const KEY_HUD_MISSING: &str = "wands_for_horizon.hud.missing";
+pub const KEY_HUD_NOTHING: &str = "wands_for_horizon.hud.nothing";
+/// « Baguette usée », sous le viseur et dans la barre d'action.
+pub const KEY_WORN: &str = "wands_for_horizon.worn";
+/// Les messages de l'annulation, dans la barre d'action.
+pub const KEY_UNDO_DONE: &str = "wands_for_horizon.undo.done";
+pub const KEY_UNDO_PARTIAL: &str = "wands_for_horizon.undo.partial";
+pub const KEY_UNDO_NOTHING: &str = "wands_for_horizon.undo.nothing";
+/// L'infobulle d'une baguette : la ligne du mode, celle des commandes, et le nom des touches de modification.
+pub const KEY_TOOLTIP_MODE: &str = "wands_for_horizon.tooltip.mode";
+pub const KEY_TOOLTIP_CONTROLS: &str = "wands_for_horizon.tooltip.controls";
+pub const KEY_TOOLTIP_CTRL: &str = "wands_for_horizon.tooltip.ctrl";
+pub const KEY_TOOLTIP_SHIFT: &str = "wands_for_horizon.tooltip.shift";
+pub const KEY_TOOLTIP_ALT: &str = "wands_for_horizon.tooltip.alt";
+pub const KEY_TOOLTIP_SUPER: &str = "wands_for_horizon.tooltip.super";
+
+/// Les clés de langue que le moteur nomme, sans celles des noms de modes (`Mode::name_key`). Les tests vérifient
+/// que les deux langues les ont.
+pub const KEYS: [&str; 15] = [
+    KEY_HUD_COUNTS,
+    KEY_HUD_PLACE,
+    KEY_HUD_BREAK,
+    KEY_HUD_MISSING,
+    KEY_HUD_NOTHING,
+    KEY_WORN,
+    KEY_UNDO_DONE,
+    KEY_UNDO_PARTIAL,
+    KEY_UNDO_NOTHING,
+    KEY_TOOLTIP_MODE,
+    KEY_TOOLTIP_CONTROLS,
+    KEY_TOOLTIP_CTRL,
+    KEY_TOOLTIP_SHIFT,
+    KEY_TOOLTIP_ALT,
+    KEY_TOOLTIP_SUPER,
+];
+
+/// Un texte pour le joueur, avant sa traduction : la clé de langue et les arguments de ses `%s`, dans l'ordre. Le moteur
+/// n'écrit aucun mot : le jeu (`Text::translate` côté serveur, `text_string` côté client) en fait le texte de la langue
+/// de celui qui le lit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Msg {
+    pub key: &'static str,
+    pub args: Vec<MsgArg>,
+}
+
+/// Un argument d'un `Msg`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MsgArg {
+    /// Un texte déjà écrit tel qu'il s'affiche : le nom d'une touche, celui d'un objet dans la langue du jeu.
+    Text(String),
+    /// Une clé de langue, traduite à son tour : le nom d'un mode. Une clé connue seulement à l'exécution (celle d'un
+    /// bloc, par exemple), d'où une `String`.
+    Key(String),
+    /// Un nombre, écrit en chiffres.
+    Count(usize),
+}
+
+impl Msg {
+    fn new(key: &'static str, args: Vec<MsgArg>) -> Msg {
+        Msg { key, args }
+    }
+
+    fn plain(key: &'static str) -> Msg {
+        Msg::new(key, Vec::new())
+    }
+}
+
 /// Le message de la barre d'action (§9) : « Rien à annuler » sans plan ou sans case, « Annulé : N blocs »
 /// quand tout est annulé, « Annulé : D blocs sur T » quand des cases ont été ignorées.
-pub fn undo_message(plan: Option<&UndoPlan>) -> String {
+pub fn undo_message(plan: Option<&UndoPlan>) -> Msg {
     match plan {
-        Some(plan) if plan.total > 0 && plan.done == plan.total => format!("Annulé : {} blocs", plan.done),
-        Some(plan) if plan.total > 0 => format!("Annulé : {} blocs sur {}", plan.done, plan.total),
-        _ => "Rien à annuler".to_string(),
+        Some(plan) if plan.total > 0 && plan.done == plan.total => Msg::new(KEY_UNDO_DONE, vec![MsgArg::Count(plan.done)]),
+        Some(plan) if plan.total > 0 => {
+            Msg::new(KEY_UNDO_PARTIAL, vec![MsgArg::Count(plan.done), MsgArg::Count(plan.total)])
+        }
+        _ => Msg::plain(KEY_UNDO_NOTHING),
     }
+}
+
+/// « Baguette usée » (§6.4), dans la barre d'action et sous le viseur.
+pub fn worn_message() -> Msg {
+    Msg::plain(KEY_WORN)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1012,42 +1094,40 @@ pub fn undo_message(plan: Option<&UndoPlan>) -> String {
 
 /// Le texte sous le viseur, baguette en main principale (§10). `place` et `brk` comptent les cases que le clic
 /// droit poserait et que le clic gauche casserait ; `missing` est le nom du bloc à poser quand le joueur n'en a
-/// aucun.
+/// aucun, déjà dans la langue du jeu.
 /// - « Baguette usée » à 1 de durabilité (`worn`), quoi que vise le joueur ;
 /// - `<Mode> · rien sur cette face` quand le mode n'a aucun axe dans le plan visé : `place` et `brk` à `None` ;
 /// - `<Mode> · pose 0 (pas de <bloc>)` quand il manque les objets ;
 /// - `<Mode> · pose N · casse M`, sans la partie qui vaut 0 ;
 /// - le nom du mode seul quand rien de valide n'est visé : aucune case d'un côté ni de l'autre.
-pub fn hud_label(mode: Mode, place: Option<usize>, brk: Option<usize>, missing: Option<&str>, worn: bool) -> String {
-    let name = mode.name_fr();
+pub fn hud_label(mode: Mode, place: Option<usize>, brk: Option<usize>, missing: Option<&str>, worn: bool) -> Msg {
     if worn {
-        return "Baguette usée".to_string();
+        return worn_message();
     }
+    let name = MsgArg::Key(mode.name_key().to_string());
     if place.is_none() && brk.is_none() {
-        return format!("{name} · rien sur cette face");
+        return Msg::new(KEY_HUD_NOTHING, vec![name]);
     }
     if let Some(block) = missing {
-        return format!("{name} · pose 0 (pas de {block})");
+        return Msg::new(KEY_HUD_MISSING, vec![name, MsgArg::Text(block.to_string())]);
     }
-    let mut label = name.to_string();
-    if let Some(n) = place.filter(|&n| n > 0) {
-        label += &format!(" · pose {n}");
+    match (place.filter(|&n| n > 0), brk.filter(|&n| n > 0)) {
+        (Some(p), Some(b)) => Msg::new(KEY_HUD_COUNTS, vec![name, MsgArg::Count(p), MsgArg::Count(b)]),
+        (Some(p), None) => Msg::new(KEY_HUD_PLACE, vec![name, MsgArg::Count(p)]),
+        (None, Some(b)) => Msg::new(KEY_HUD_BREAK, vec![name, MsgArg::Count(b)]),
+        (None, None) => Msg::plain(mode.name_key()),
     }
-    if let Some(n) = brk.filter(|&n| n > 0) {
-        label += &format!(" · casse {n}");
-    }
-    label
 }
 
 /// La ligne du mode dans l'infobulle d'une baguette (§10).
-pub fn mode_line(mode: Mode) -> String {
-    format!("Mode : {}", mode.name_fr())
+pub fn mode_line(mode: Mode) -> Msg {
+    Msg::new(KEY_TOOLTIP_MODE, vec![MsgArg::Key(mode.name_key().to_string())])
 }
 
 /// La ligne des commandes dans l'infobulle d'une baguette (§10), avec le nom des touches assignées au mode et à
 /// l'annulation.
-pub fn commands_line(mode_key: &str, undo_key: &str) -> String {
-    format!("Clic droit : poser · Clic gauche : casser · {mode_key} : mode · {undo_key} : annuler")
+pub fn commands_line(mode_key: &str, undo_key: &str) -> Msg {
+    Msg::new(KEY_TOOLTIP_CONTROLS, vec![MsgArg::Text(mode_key.to_string()), MsgArg::Text(undo_key.to_string())])
 }
 
 /// Le nom d'une touche d'après son id, quand la langue du jeu n'en a pas : ce qui suit `key.keyboard.` ou
